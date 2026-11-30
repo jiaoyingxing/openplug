@@ -103,4 +103,4 @@ No user data is collected. No telemetry, no ads; the plugin itself needs no acco
 
 - OpenPlug is open source under the [MIT License](./LICENSE).
 - Bugs and suggestions: [GitHub Issues](https://github.com/jiaoyingxing/openplug/issues); PRs welcome.
-- Community and product updates: search Xiaohongshu for **焦应行** 🔍
+- Community and product updates: search RedNote for **焦应行** 🔍
