@@ -481,18 +481,19 @@ body.is-phone .op-pager-btn {
 	border-top: var(--border-width) solid var(--background-modifier-border);
 }
 
-/* 社区组卡条目：对齐宿主 .setting-group .setting-item 实测形态（2026-11-21
-   用户对照官方设置截图三轮确认）——组卡无内距，条目自带 20px 内距
-   （--setting-items-padding-*），分隔线是第二条目起的 ::before：绝对定位
-   在条目顶边、两端各内缩 padding-x、1px、走宿主分隔线变量，首条
-   content: none。 */
+/* 社区组卡条目：结构对齐宿主 .setting-group .setting-item 实测形态（2026-11-21
+   用户对照官方设置截图三轮确认）——组卡无内距，分隔线是第二条目起的
+   ::before：绝对定位在条目顶边、两端各内缩 padding-x、1px、走宿主分隔线
+   变量，首条 content: none。纵向内距 2026-12-02 按用户要求收紧：宿主
+   setting-item 的 20px 在这张只有两行、行内仅文字 + 小按钮的卡上偏宽
+   （实测行高 69px），改为 12px；分隔线内缩量（padding-x）不动。 */
 .op-setting-row {
 	position: relative;
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--size-4-2);
-	padding: var(--setting-items-padding-y) var(--setting-items-padding-x);
+	padding: var(--size-4-3) var(--setting-items-padding-x);
 }
 
 .op-setting-items > .op-setting-row:not(:first-child)::before {

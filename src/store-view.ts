@@ -41,7 +41,7 @@ export class StoreSection {
 	private _pages = 1;
 	private _categoryOptions: CategoryOption[] = buildDefaultCategoryOptions();
 	private _categoriesLoaded = false;
-	private _categoriesLoading = false;
+	private _categoriesPromise: Promise<void> | null = null;
 	private _requestSeq = 0;
 	private _loading = false;
 	private _disposed = false;
@@ -218,9 +218,16 @@ export class StoreSection {
 		if (this._disposed || this._modal) {
 			return;
 		}
-		void this._loadCategories();
-		this._modal = new CategoryModal(this._app, this);
-		this._modal.open();
+		const modal = new CategoryModal(this._app, this);
+		this._modal = modal;
+		// 首次点开时才拉 facet；到达后重算已打开弹窗的建议列表，否则首开
+		// 只显示默认 8 个分类，关闭重开才看到完整列表（2026-12-02 宿主实测）。
+		void this._loadCategories().then(() => {
+			if (this._modal === modal) {
+				modal.refreshSuggestions();
+			}
+		});
+		modal.open();
 	}
 
 	private _updateVisibility(): void {
@@ -243,18 +250,23 @@ export class StoreSection {
 	}
 
 	private async _loadCategories(): Promise<void> {
-		if (!STORE_ONLINE_ENABLED || this._categoriesLoaded || this._categoriesLoading) {
+		if (!STORE_ONLINE_ENABLED || this._categoriesLoaded) {
 			return;
 		}
-		this._categoriesLoading = true;
-		try {
-			this._categoryOptions = await fetchStoreFacets();
-			this._categoriesLoaded = true;
-		} catch {
-			// 保留默认 8 个官方分类；结果区仍按自己的错误态提示
-		} finally {
-			this._categoriesLoading = false;
+		// 进行中的请求共享同一 promise：并发调用都等到 facet 真正落表。
+		if (!this._categoriesPromise) {
+			this._categoriesPromise = (async () => {
+				try {
+					this._categoryOptions = await fetchStoreFacets();
+					this._categoriesLoaded = true;
+				} catch {
+					// 保留默认 8 个官方分类；结果区仍按自己的错误态提示
+				}
+			})().finally(() => {
+				this._categoriesPromise = null;
+			});
 		}
+		return this._categoriesPromise;
 	}
 
 	private _currentKey(): string {
@@ -531,5 +543,12 @@ class CategoryModal extends FuzzySuggestModal<CategoryOption> {
 	onClose(): void {
 		this._store.onModalClosed(this);
 		super.onClose();
+	}
+
+	/** facet 迟到时重算建议列表：向宿主的输入框派发 input 事件，它按当前
+	 *  过滤词重跑 `getItems()`（2026-12-02 宿主实测：首开只列 8 个默认分类，
+	 *  事件后 8 → 78）。 */
+	refreshSuggestions(): void {
+		this.inputEl.dispatchEvent(new Event("input", { bubbles: true }));
 	}
 }

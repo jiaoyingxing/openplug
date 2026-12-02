@@ -112,12 +112,21 @@ export class OpenplugSettingTab extends PluginSettingTab {
 	 * `<1.13` 回落（2026-11-20 用户定）：点开插件设置即直接进插件界面。
 	 *
 	 * 旧版没有声明式设置树，渲染旧式页面只会露出残缺的一组行；用户要求
-	 * 「点插件设置就直接打开插件界面」。先把设置收走再开面板——设置是
-	 * modal / 满屏 pane，不收走会把安装器完全遮住（与「打开插件界面」
-	 * 行同一处理，见 DECISIONS「打开插件界面行点击语义」）。
+	 * 「点插件设置就直接打开插件界面」。跳转动作与「打开」按钮共用
+	 * `_closeSettingsAndOpenView`（先收设置再开面板，说明见该方法）。
 	 */
 	display(): void {
 		this.containerEl.empty();
+		this._closeSettingsAndOpenView();
+	}
+
+	/**
+	 * 先收设置再开插件界面（`display()` 回落与「打开」按钮共用）。
+	 * 桌面设置是 modal、手机是满屏 pane：不收走设置，`openView` 的激活
+	 * 会被完全遮挡（用户感知"没反应"）。`app.setting` 未进公开 d.ts，
+	 * 窄声明接管（同 `getActiveLeaf` 惯例）。
+	 */
+	private _closeSettingsAndOpenView(): void {
 		const settingsDialog = this.app as unknown as {
 			setting: { close: () => void };
 		};
@@ -249,15 +258,8 @@ export class OpenplugSettingTab extends PluginSettingTab {
 					.setButtonText("打开")
 					.setCta()
 					.onClick(() => {
-						// 桌面设置是 modal、手机是满屏 pane：不收走设置，openView
-						// 的激活全被遮挡（用户感知"没反应"）。先收设置再开面板，
-						// 让跳转意图当场可见；本行在设置页首位，想回来重开即可。
-						// app.setting 未进公开 d.ts，窄声明接管（同 getActiveLeaf 惯例）。
-						const settingsDialog = this.app as unknown as {
-							setting: { close: () => void };
-						};
-						settingsDialog.setting.close();
-						void this.plugin.openView();
+						// 本行在设置页首位，想回来重开即可。
+						this._closeSettingsAndOpenView();
 					});
 			});
 	}

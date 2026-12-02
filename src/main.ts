@@ -327,30 +327,30 @@ export default class OpenplugPlugin extends Plugin {
 					return;
 				}
 				const closeButton = container.querySelector(".modal-close-button");
-					if (closeButton instanceof HTMLElement) {
-						closeButton.click();
-						closed = true;
-						this.registerInterval(
-							window.setTimeout(
-								() => document.body.classList.remove(OPENPLUG_HIDE_MODALS_CLASS),
-								300,
-							),
-						);
-					}
-				});
-				if (!closed && attempts < 20) {
-					this.registerInterval(window.setTimeout(tryClose, 100));
+				if (closeButton instanceof HTMLElement) {
+					closeButton.click();
+					closed = true;
+					this.registerInterval(
+						window.setTimeout(
+							() => document.body.classList.remove(OPENPLUG_HIDE_MODALS_CLASS),
+							300,
+						),
+					);
 				}
-			};
-			this.registerInterval(window.setTimeout(tryClose, 100));
-			// 兜底移除隐藏类也挂插件级定时器：插件卸载（热重载/禁用）时随
-			// registerInterval 一并清理，旧实例回调不再改动新会话的 body 类。
-			this.registerInterval(
-				window.setTimeout(
-					() => document.body.classList.remove(OPENPLUG_HIDE_MODALS_CLASS),
-					2000,
-				),
-			);
+			});
+			if (!closed && attempts < 20) {
+				this.registerInterval(window.setTimeout(tryClose, 100));
+			}
+		};
+		this.registerInterval(window.setTimeout(tryClose, 100));
+		// 兜底移除隐藏类也挂插件级定时器：插件卸载（热重载/禁用）时随
+		// registerInterval 一并清理，旧实例回调不再改动新会话的 body 类。
+		this.registerInterval(
+			window.setTimeout(
+				() => document.body.classList.remove(OPENPLUG_HIDE_MODALS_CLASS),
+				2000,
+			),
+		);
 		}
 
 	private _hijackAction(

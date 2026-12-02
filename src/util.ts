@@ -20,6 +20,25 @@ export function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
 	});
 }
 
+/** 竞速取第一个成功结果；全部失败时以 `failureMessage` 拒绝。
+ *  调用方都传非空任务列表（镜像池 / 预置翻译源），空列表不在现役路径。 */
+export function firstSuccess<T>(
+	tasks: Array<Promise<T>>,
+	failureMessage: string,
+): Promise<T> {
+	return new Promise<T>((resolve, reject) => {
+		let failures = 0;
+		for (const task of tasks) {
+			task.then(resolve, () => {
+				failures += 1;
+				if (failures === tasks.length) {
+					reject(new Error(failureMessage));
+				}
+			});
+		}
+	});
+}
+
 /**
  * 打开必须绕过宿主 window.open 拦截的链接（obsidian:// 深度链接、需系统
  * 浏览器承接的社区链接）。见 DECISIONS「桌面限定 / 外链打开策略」。

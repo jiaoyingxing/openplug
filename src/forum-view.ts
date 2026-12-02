@@ -132,6 +132,10 @@ export class ForumView extends ItemView {
 	private _localReplyEl: HTMLElement | null = null;
 	private _searchComponent: SearchComponent | null = null;
 	private _searchTimer: number | null = null;
+	/** 列表页常驻外壳（搜索行 + chips）与结果区句柄：翻页/搜索/改分类只重绘
+	 *  结果区，见 `_ensureListChrome`。 */
+	private _listResultsEl: HTMLElement | null = null;
+	private _chipsEl: HTMLElement | null = null;
 	private _categories: ForumCategory[] = [];
 	private _categoryNames = new Map<number, string>();
 	private _categoryTotals = new Map<number, number>();
@@ -200,6 +204,8 @@ export class ForumView extends ItemView {
 		this._localReplyEl = null;
 		this._searchComponent = null;
 		this._searchTimer = null;
+		this._listResultsEl = null;
+		this._chipsEl = null;
 		this._currentTopic = null;
 		this._currentTopicId = null;
 	}
@@ -402,7 +408,7 @@ export class ForumView extends ItemView {
 		this._currentTopic = null;
 		this._localReplyEl = null;
 		this._setBackEnabled(false);
-		this._renderStatus("正在加载论坛…");
+		this._renderListStatus("正在加载论坛…");
 		try {
 			const topics = await this._fetchTopics();
 			if (seq !== this._requestSeq || this._disposed) {
@@ -413,9 +419,13 @@ export class ForumView extends ItemView {
 			if (seq !== this._requestSeq || this._disposed) {
 				return;
 			}
-			this._renderError("论坛暂时不可用，请稍后重试。", () => {
-				void this._loadList();
-			});
+			this._renderError(
+				"论坛暂时不可用，请稍后重试。",
+				() => {
+					void this._loadList();
+				},
+				this._listResultsEl?.isConnected ? this._listResultsEl : null,
+			);
 		}
 	}
 
@@ -454,13 +464,21 @@ export class ForumView extends ItemView {
 		return data.topic_list?.topics ?? [];
 	}
 
-	private _renderList(topics: ForumTopic[]): void {
+	/**
+	 * 列表页常驻外壳（搜索行 + 排序 + 分类 chips）只建一次：翻页、搜索、
+	 * 改分类只重绘结果区。整块重建会替换搜索框元素——输入防抖一触发，
+	 * 正在拼字的输入法当场丢焦点（2026-12-02 真实宿主复现）。
+	 * 从详情返回时 body 已被详情页清空，`isConnected` 为假，这里重建外壳。
+	 */
+	private _ensureListChrome(): HTMLElement | null {
 		const body = this._bodyEl;
 		if (!body) {
-			return;
+			return null;
+		}
+		if (this._listResultsEl?.isConnected) {
+			return this._listResultsEl;
 		}
 		body.empty();
-		this._setBackEnabled(false);
 
 		const searchRow = body.createDiv({ cls: "op-forum-search-row" });
 		const searchWrap = searchRow.createDiv({
@@ -491,21 +509,42 @@ export class ForumView extends ItemView {
 			void this._loadList();
 		});
 
-		const chips = body.createDiv({ cls: "op-forum-chips" });
+		this._chipsEl = body.createDiv({ cls: "op-forum-chips" });
+		const results = body.createDiv();
+		this._listResultsEl = results;
+		return results;
+	}
+
+	private _renderChips(): void {
+		const chips = this._chipsEl;
+		if (!chips) {
+			return;
+		}
+		chips.empty();
 		this._createChip(chips, null, "全部");
 		for (const category of this._categories) {
 			this._createChip(chips, category.id, category.name);
 		}
+	}
+
+	private _renderList(topics: ForumTopic[]): void {
+		const results = this._ensureListChrome();
+		if (!results) {
+			return;
+		}
+		results.empty();
+		this._setBackEnabled(false);
+		this._renderChips();
 
 		if (topics.length === 0) {
-			body.createDiv({
+			results.createDiv({
 				cls: "op-forum-status",
 				text: this._query
 					? "没有找到相关帖子。"
 					: "这个分类下暂时没有帖子。",
 			});
 		} else {
-			const list = body.createDiv({ cls: "op-forum-list" });
+			const list = results.createDiv({ cls: "op-forum-list" });
 			for (const topic of topics) {
 				this._renderTopicRow(list, topic);
 			}
@@ -517,7 +556,7 @@ export class ForumView extends ItemView {
 				? this._page < this._totalPages
 				: topics.length >= PAGE_SIZE;
 		if (!this._query && (hasPrev || hasNext || this._totalPages > 1)) {
-			const pager = body.createDiv({ cls: "op-forum-pager" });
+			const pager = results.createDiv({ cls: "op-forum-pager" });
 			const prev = pager.createEl("button", {
 				text: "上一页",
 				cls: "op-forum-pager-btn",
@@ -548,7 +587,7 @@ export class ForumView extends ItemView {
 			});
 		}
 
-		const footer = body.createDiv({ cls: "op-forum-footer" });
+		const footer = results.createDiv({ cls: "op-forum-footer" });
 		footer.createSpan({
 			text: "内容来自 Obsidian 中文论坛",
 		});
@@ -811,6 +850,9 @@ export class ForumView extends ItemView {
 		const liked = !!summary?.acted;
 		const count = summary?.count ?? 0;
 		like.toggleClass("is-liked", liked);
+		// 服务端响应缺 actions_summary 时，切换点赞按这里记的基数加减；
+		// 渲染时不同步写下，回退会从 0 起算（2026-12-02 代码核对发现）。
+		like.dataset.count = String(count);
 		const likeIcon = like.createSpan({ cls: "op-forum-action-icon" });
 		setIcon(likeIcon, "heart");
 		like.createSpan({
@@ -1293,8 +1335,24 @@ export class ForumView extends ItemView {
 		body.createDiv({ cls: "op-forum-status", text });
 	}
 
-	private _renderError(message: string, retry: () => void): void {
-		const body = this._bodyEl;
+	/** 列表页局部状态（加载中/错误）：有列表外壳时只占结果区，保留搜索行与
+	 *  chips，输入框不因刷新被替换。 */
+	private _renderListStatus(text: string): void {
+		const results = this._listResultsEl;
+		if (!results?.isConnected) {
+			this._renderStatus(text);
+			return;
+		}
+		results.empty();
+		results.createDiv({ cls: "op-forum-status", text });
+	}
+
+	private _renderError(
+		message: string,
+		retry: () => void,
+		host?: HTMLElement | null,
+	): void {
+		const body = host ?? this._bodyEl;
 		if (!body) {
 			return;
 		}

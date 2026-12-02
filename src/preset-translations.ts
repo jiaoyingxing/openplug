@@ -1,7 +1,7 @@
 import { requestUrl } from "obsidian";
 
 import { MIRRORS } from "./mirror";
-import { withTimeout } from "./util";
+import { firstSuccess, withTimeout } from "./util";
 
 /** 预置简翻数据外置在公开仓 raw 文件；不占用 plugin release/tag，避免干扰更新检查。 */
 const PRESET_URL =
@@ -65,20 +65,6 @@ function ensureCacheLoaded(): void {
 	}
 }
 
-function firstSuccess(tasks: Array<Promise<PresetPayload>>): Promise<PresetPayload> {
-	return new Promise((resolve, reject) => {
-		let failed = 0;
-		for (const task of tasks) {
-			task.then(resolve, () => {
-				failed += 1;
-				if (failed === tasks.length) {
-					reject(new Error("预置翻译全部源均失败"));
-				}
-			});
-		}
-	});
-}
-
 async function fetchPreset(): Promise<PresetPayload> {
 	const urls = [PRESET_URL, ...MIRRORS.map((mirror) => mirror.prefix + PRESET_URL)];
 	return firstSuccess(
@@ -92,6 +78,7 @@ async function fetchPreset(): Promise<PresetPayload> {
 			}
 			return res.json as PresetPayload;
 		}),
+		"预置翻译全部源均失败",
 	);
 }
 

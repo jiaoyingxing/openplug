@@ -1,6 +1,6 @@
 import { apiVersion, App, requestUrl } from "obsidian";
 
-import { PROBE_TIMEOUT_MS, REQUEST_TIMEOUT_MS, withTimeout } from "./util";
+import { firstSuccess, PROBE_TIMEOUT_MS, REQUEST_TIMEOUT_MS, withTimeout } from "./util";
 import {
 	compareNumericVersions,
 	isStableVersion,
@@ -11,8 +11,6 @@ import {
 	pickUpdateTarget,
 	resolveInstallableVersion,
 } from "./update-check";
-
-export { compareNumericVersions } from "./update-check";
 
 interface Mirror {
 	id: string;
@@ -189,20 +187,6 @@ function fetchInfoFrom(
 	})();
 }
 
-function promiseAny<T>(tasks: Array<Promise<T>>): Promise<T> {
-	return new Promise((resolve, reject) => {
-		let failures = 0;
-		for (const task of tasks) {
-			task.then(resolve, () => {
-				failures += 1;
-				if (failures === tasks.length) {
-					reject(new Error("全部镜像均失败"));
-				}
-			});
-		}
-	});
-}
-
 async function withRetry<T>(fn: () => Promise<T>, times = 2): Promise<T> {
 	let last: unknown;
 	for (let i = 0; i <= times; i++) {
@@ -250,9 +234,15 @@ async function fetchListWithFallback<T>(
 	fetchFrom: (mirror: Mirror) => Promise<T>,
 ): Promise<T> {
 	try {
-		return await promiseAny(MIRRORS.slice(0, LIST_MIRROR_SAMPLE).map(fetchFrom));
+		return await firstSuccess(
+			MIRRORS.slice(0, LIST_MIRROR_SAMPLE).map(fetchFrom),
+			"全部镜像均失败",
+		);
 	} catch {
-		return withRetry(() => promiseAny(MIRRORS.map(fetchFrom)), 1);
+		return withRetry(
+			() => firstSuccess(MIRRORS.map(fetchFrom), "全部镜像均失败"),
+			1,
+		);
 	}
 }
 
@@ -308,7 +298,7 @@ export async function installTheme(
 	}
 	await app.vault.adapter.writeBinary(`${dir}/theme.css`, css);
 
-	// 第二个进度节拍（视图按 2 个文件计数，见 doInstallTheme）
+	// 第二个进度节拍（视图按 2 个文件计数，见 view.ts `_doInstallTheme`）
 	onProgress("manifest.json");
 	try {
 		const man = await downloadFromRepo(theme.repo, "manifest.json");
@@ -365,8 +355,9 @@ async function loadVersionRequirements(
 	}
 	let requirements: Record<string, string> = {};
 	try {
-		requirements = await promiseAny(
+		requirements = await firstSuccess(
 			MIRRORS.map((mirror) => fetchVersionRequirementsFrom(mirror, repo)),
+			"全部镜像均失败",
 		);
 	} catch {
 		requirements = {};
@@ -390,17 +381,15 @@ export async function fetchPluginInfo(
 		throw new NotFoundError(pluginId);
 	}
 	const result = await withRetry(() =>
-		promiseAny(MIRRORS.map((m) => fetchInfoFrom(m, entry))),
+		firstSuccess(
+			MIRRORS.map((m) => fetchInfoFrom(m, entry)),
+			"全部镜像均失败",
+		),
 	);
 	// 版本兼容表走带缓存的镜像竞速读取（与更新检查同一负责点），不再单镜像
 	// 单次请求——详情重开时重复请求且无 404 空表缓存（DECISIONS「详情卡
 	// 可装版本与宿主门槛」：按需拉表 + 404 视为空表并短缓存）。
-	let requirements: Record<string, string> = {};
-	try {
-		requirements = await loadVersionRequirements(entry.repo);
-	} catch {
-		requirements = {};
-	}
+	const requirements = await loadVersionRequirements(entry.repo);
 	const installable = resolveInstallableVersion(
 		result.info.version,
 		result.info.minAppVersion,
@@ -500,10 +489,13 @@ async function loadPickerVersions(repo: string): Promise<string[]> {
 	try {
 		return await fetchVersions(repo, 15, PICKER_VERSION_TIMEOUT_MS);
 	} catch {
-		const tags = await promiseAny([
-			fetchGitHubTags(repo),
-			...MIRRORS.map((mirror) => fetchGitHubTags(repo, mirror.prefix)),
-		]);
+		const tags = await firstSuccess(
+			[
+				fetchGitHubTags(repo),
+				...MIRRORS.map((mirror) => fetchGitHubTags(repo, mirror.prefix)),
+			],
+			"全部镜像均失败",
+		);
 		const seen = new Set<string>();
 		const stable: string[] = [];
 		const rest: string[] = [];
@@ -593,8 +585,9 @@ async function fetchManifestMetaFromMirror(
 /** Mirror-proxied default-branch manifest; races all mirrors and takes the
  * first stable version. Used only when the jsDelivr tag source is unavailable. */
 async function fetchManifestMeta(repo: string): Promise<ManifestMeta> {
-	return promiseAny(
+	return firstSuccess(
 		MIRRORS.map((mirror) => fetchManifestMetaFromMirror(repo, mirror)),
+		"全部镜像均失败",
 	);
 }
 

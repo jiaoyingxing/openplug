@@ -14,9 +14,9 @@ import {
 import { fetchStoreMetaForQuery, StoreDetailMeta } from "./store";
 import { StoreSection } from "./store-view";
 import { translateTextCached } from "./translate";
+import { compareNumericVersions } from "./update-check";
 import { openExternal } from "./util";
 import {
-	compareNumericVersions,
 	fetchPluginInfo,
 	fetchPluginList,
 	fetchThemeList,
@@ -256,8 +256,10 @@ export class OpenplugPickerView extends ItemView {
 
 	/**
 	 * 更新检查的版本缓存预载（冷启动零网络的关键）：上次会话写下的
-	 * 「每插件最新稳定版」在 TTL 内直接复用，整轮检查不再请求 jsDelivr。
-	 * 与 `_ensureLists` 并行起跑，更新检查 await 到即用。
+	 * 「每插件最新稳定版」直接复用；**过期条目也预载**——先用手上这份
+	 * 立即出更新行，再由 `_refreshStaleUpdates` 后台补查（stale-while-
+	 * revalidate）。此前超过 1h 就整表丢弃，日常隔天启动等于每轮全量
+	 * 网络检查（实测 12.8s 停在「正在检查…」）。
 	 */
 	private _updateCacheReady: Promise<void> | null = null;
 
@@ -269,24 +271,17 @@ export class OpenplugPickerView extends ItemView {
 				if (!stored) {
 					return;
 				}
-				const now = Date.now();
 				for (const [id, entry] of Object.entries(stored)) {
 					if (
 						entry
 						&& typeof entry.latest === "string"
 						&& typeof entry.at === "number"
-						&& now - entry.at < OpenplugPickerView._UPDATE_CACHE_TTL_MS
 					) {
 						// 内存里已有的（本会话已查过）优先，不被旧落盘覆盖
 						if (!this._updateLatestCache.has(id)) {
 							this._updateLatestCache.set(id, { latest: entry.latest, at: entry.at });
 						}
 					}
-				}
-				// 预载完成时若本轮尚无新查询（dirty 仍为 false），落盘内容与内存一致；
-				// 若已有新结果进来，dirty 保持，由合并写回把整表刷下去。
-				if (!this._updateCacheDirty) {
-					this._updateCacheWriteQueued = false;
 				}
 			});
 		}
@@ -684,39 +679,59 @@ export class OpenplugPickerView extends ItemView {
 	 *
 	 * 只在「本次没有任何缓存」时才等网络（首次安装 / 缓存被清），失败仍由
 	 * 调用方显示错误态；有缓存时网络失败保留旧清单，本次照常可用。
+	 * 插件清单与主题清单共用这套规则，差异只在缓存键、拉取函数与条目校验。
 	 */
-	private async _loadPluginList(): Promise<void> {
+	private async _loadCachedList<T>(options: {
+		cacheKey: string;
+		cached: T[] | null;
+		fetchList: () => Promise<T[]>;
+		isItem: (item: unknown) => boolean;
+		apply: (items: T[]) => void;
+	}): Promise<void> {
+		let hasCache = !!options.cached;
 		let freshCache = false;
-		if (!this._listCache) {
-			const cached = await readLocalCache<CachedList<PluginListItem>>(
-				PLUGIN_LIST_CACHE_KEY,
-			);
-			if (cached && isUsableCachedList<PluginListItem>(cached, isPluginListItem)) {
-				this._listCache = cached.items;
+		if (!hasCache) {
+			const cached = await readLocalCache<CachedList<T>>(options.cacheKey);
+			if (cached && isUsableCachedList<T>(cached, options.isItem)) {
+				options.apply(cached.items);
+				hasCache = true;
 				freshCache = Date.now() - cached.at < LIST_CACHE_TTL_MS;
 			}
 		}
 		if (freshCache) {
 			return;
 		}
-		const refresh = fetchPluginList()
+		const refresh = options
+			.fetchList()
 			.then((list) => {
 				if (list.length > 0) {
-					this._listCache = list;
-					void writeLocalCache(PLUGIN_LIST_CACHE_KEY, {
+					options.apply(list);
+					void writeLocalCache(options.cacheKey, {
 						at: Date.now(),
 						items: list,
-					} satisfies CachedList<PluginListItem>);
+					} satisfies CachedList<T>);
 				}
 			})
 			.catch(() => {
 				// 有缓存时保留旧清单；无缓存时由调用方显示错误态
 			});
-		if (this._listCache) {
+		if (hasCache) {
 			void refresh;
 			return;
 		}
 		await refresh;
+	}
+
+	private async _loadPluginList(): Promise<void> {
+		await this._loadCachedList<PluginListItem>({
+			cacheKey: PLUGIN_LIST_CACHE_KEY,
+			cached: this._listCache,
+			fetchList: fetchPluginList,
+			isItem: isPluginListItem,
+			apply: (items) => {
+				this._listCache = items;
+			},
+		});
 	}
 
 	private _ensureThemeList(): Promise<void> {
@@ -733,37 +748,15 @@ export class OpenplugPickerView extends ItemView {
 
 	/** 主题清单同插件清单走 stale-while-revalidate（185KB，量小但同源同策）。 */
 	private async _loadThemeList(): Promise<void> {
-		let freshCache = false;
-		if (!this._themeListCache) {
-			const cached = await readLocalCache<CachedList<ThemeListItem>>(
-				THEME_LIST_CACHE_KEY,
-			);
-			if (cached && isUsableCachedList<ThemeListItem>(cached, isThemeListItem)) {
-				this._themeListCache = cached.items;
-				freshCache = Date.now() - cached.at < LIST_CACHE_TTL_MS;
-			}
-		}
-		if (freshCache) {
-			return;
-		}
-		const refresh = fetchThemeList()
-			.then((list) => {
-				if (list.length > 0) {
-					this._themeListCache = list;
-					void writeLocalCache(THEME_LIST_CACHE_KEY, {
-						at: Date.now(),
-						items: list,
-					} satisfies CachedList<ThemeListItem>);
-				}
-			})
-			.catch(() => {
-				// 同上
-			});
-		if (this._themeListCache) {
-			void refresh;
-			return;
-		}
-		await refresh;
+		await this._loadCachedList<ThemeListItem>({
+			cacheKey: THEME_LIST_CACHE_KEY,
+			cached: this._themeListCache,
+			fetchList: fetchThemeList,
+			isItem: isThemeListItem,
+			apply: (items) => {
+				this._themeListCache = items;
+			},
+		});
 	}
 
 	/** 主页预拉与搜索共用：两条清单并行加载，任一失败不影响另一条。 */
@@ -1202,13 +1195,24 @@ export class OpenplugPickerView extends ItemView {
 	private _addCloseButton(parent: HTMLElement): void {
 		const btn = parent.createEl("button", { cls: "op-close" });
 		setIcon(btn, "x");
-		btn.setAttribute("aria-label", "关闭并返回首页");
+		// 从搜索结果进的详情：X 回同一关键词的结果列表，输入与排序都保留
+		// （2026-12-02 用户要求）；搜索框为空（商店/主页进来的）仍回首页。
+		const fromSearch = (this._searchEl?.value ?? "").trim() !== "";
+		btn.setAttribute(
+			"aria-label",
+			fromSearch ? "返回搜索结果" : "关闭并返回首页",
+		);
 		btn.addEventListener("click", () => {
+			// 只清完结行：进行中的下载/更新行保留在顶部，任务与可见进度
+			// 均不因返回中断
+			this._bannerSweepFinished();
+			if ((this._searchEl?.value ?? "").trim() !== "") {
+				// 结果按当前输入重算（清单元数据有按查询词的缓存，不重新联网）
+				void this._onSearchInput();
+				return;
+			}
 			this._searchComponent?.setValue("");
 			this._storeSection?.setSearchActive(false);
-			// 只清完结行：进行中的下载/更新行保留在顶部，任务与可见进度
-			// 均不因返回首页中断
-			this._bannerSweepFinished();
 			if (this._bodyEl) {
 				this._renderEmptyState(this._bodyEl);
 			}
@@ -1254,37 +1258,162 @@ export class OpenplugPickerView extends ItemView {
 
 		const byId = new Map(this._listCache.map((e) => [e.id, e] as const));
 		const candidates = installed.filter((i) => byId.has(i.id));
+		const now = Date.now();
+		const hasCached = candidates.some((i) => this._updateLatestCache.has(i.id));
+		if (hasCached) {
+			// 过期的落盘结果也先出：主页打开即有更新行，网络补查挪到后台
+			// （实测过期时全量检查 12.8s，此前一直停在「正在检查…」）。
+			// 缓存里一条可显示更新都没有时保留检查状态，等补查完再落笔，
+			// 避免先闪一句「目前没有需要更新的插件」。
+			const cachedUpdates = this._collectUpdatesFromCache(candidates, byId);
+			const rendered = cachedUpdates.length > 0;
+			if (rendered) {
+				this._renderUpdatesResult(section, cachedUpdates, 0);
+			}
+			void this._refreshStaleUpdates(
+				section,
+				candidates,
+				byId,
+				seq,
+				this._updatesSignature(cachedUpdates),
+				rendered,
+			);
+			return;
+		}
 		const updates: PluginUpdateEntry[] = [];
 		let failedCount = 0;
-		const now = Date.now();
 		const concurrency = 4;
-		try {
-			for (let from = 0; from < candidates.length; from += concurrency) {
-				const batch = candidates.slice(from, from + concurrency);
-				const settled = await Promise.allSettled(
-					batch.map((i) => this._latestStableOf(i, byId, now)),
-				);
-				if (seq !== this._updatesSeq) {
-					return;
-				}
-				for (const s of settled) {
-					if (s.status === "fulfilled") {
-						if (s.value) {
-							updates.push(s.value);
-						}
-					} else {
-						failedCount += 1;
+		for (let from = 0; from < candidates.length; from += concurrency) {
+			const batch = candidates.slice(from, from + concurrency);
+			const settled = await Promise.allSettled(
+				batch.map((i) => this._latestStableOf(i, byId, now)),
+			);
+			if (seq !== this._updatesSeq) {
+				return;
+			}
+			for (const s of settled) {
+				if (s.status === "fulfilled") {
+					if (s.value) {
+						updates.push(s.value);
 					}
+				} else {
+					failedCount += 1;
 				}
 			}
-		} catch {
-			this._renderUpdatesError(section, seq);
-			return;
 		}
 		if (seq !== this._updatesSeq) {
 			return;
 		}
 		this._renderUpdatesResult(section, updates, failedCount);
+	}
+
+	/**
+	 * 后台补查过期/缺失的版本缓存：首屏已有行就只补网络，结果集变化才重绘；
+	 * 首屏没渲染（缓存里没有可显示更新）时补查完无条件落笔，避免停在检查态。
+	 * 与 `_checkAndRenderUpdates` 共用 seq——主页重建或行内更新成功后
+	 * 放弃本轮，避免旧结果写回 DOM。
+	 */
+	private async _refreshStaleUpdates(
+		section: HTMLElement,
+		candidates: InstalledPluginCheck[],
+		byId: Map<string, PluginListItem>,
+		seq: number,
+		initialSignature: string,
+		initialRendered: boolean,
+	): Promise<void> {
+		const now = Date.now();
+		const stale = candidates.filter((installed) => {
+			const cached = this._updateLatestCache.get(installed.id);
+			return (
+				!cached
+				|| now - cached.at >= OpenplugPickerView._UPDATE_CACHE_TTL_MS
+			);
+		});
+		if (stale.length === 0) {
+			// 缓存全部新鲜但没有任何可显示更新：首屏还没落笔，这里补一句
+			// 「目前没有需要更新的插件」，否则会停在「正在检查…」。
+			if (!initialRendered) {
+				this._renderUpdatesResult(
+					section,
+					this._collectUpdatesFromCache(candidates, byId),
+					0,
+				);
+			}
+			return;
+		}
+		const concurrency = 4;
+		let failed = 0;
+		for (let from = 0; from < stale.length; from += concurrency) {
+			const batch = stale.slice(from, from + concurrency);
+			const settled = await Promise.allSettled(
+				batch.map((installed) => this._latestStableOf(installed, byId, now)),
+			);
+			for (const s of settled) {
+				if (s.status === "rejected") {
+					failed += 1;
+				}
+			}
+			if (seq !== this._updatesSeq) {
+				return;
+			}
+		}
+		const refreshed = this._collectUpdatesFromCache(candidates, byId);
+		if (
+			initialRendered
+			&& this._updatesSignature(refreshed) === initialSignature
+		) {
+			return;
+		}
+		this._renderUpdatesResult(section, refreshed, failed);
+	}
+
+	/** 结果集签名：后台刷新后只在内容变化时重绘，避免整卡无谓闪烁。 */
+	private _updatesSignature(updates: PluginUpdateEntry[]): string {
+		return updates
+			.map((u) => `${u.id}@${u.latestVersion}`)
+			.sort()
+			.join("|");
+	}
+
+	/** 用手上缓存（不看新鲜度）组装更新行；过期/缺失项由后台刷新补正。 */
+	private _collectUpdatesFromCache(
+		candidates: InstalledPluginCheck[],
+		byId: Map<string, PluginListItem>,
+	): PluginUpdateEntry[] {
+		const updates: PluginUpdateEntry[] = [];
+		for (const installed of candidates) {
+			const entry = byId.get(installed.id);
+			const cached = this._updateLatestCache.get(installed.id);
+			if (!entry || !cached) {
+				continue;
+			}
+			const update = this._buildUpdateEntry(installed, entry, cached.latest);
+			if (update) {
+				updates.push(update);
+			}
+		}
+		return updates;
+	}
+
+	/** 由「最新稳定版」与已装版本组装更新行；不需要更新返回 null。 */
+	private _buildUpdateEntry(
+		installed: InstalledPluginCheck,
+		entry: PluginListItem,
+		latest: string,
+	): PluginUpdateEntry | null {
+		// 数字更高才提示：≠ 会把本机更高（预发布装机/BRAT/上游 tag 时序）
+		// 也推成更新，即推荐降级；解析失败视为无更新（宁漏不降级）。
+		if ((compareNumericVersions(latest, installed.version) ?? 0) <= 0) {
+			return null;
+		}
+		return {
+			id: installed.id,
+			name: entry.name,
+			author: entry.author,
+			repo: entry.repo,
+			installedVersion: installed.version,
+			latestVersion: latest,
+		};
 	}
 
 	/** 单个已安装插件的最新稳定版（TTL 缓存命中则免请求）；不在清单返回 null。 */
@@ -1307,24 +1436,13 @@ export class OpenplugPickerView extends ItemView {
 				this._updateLatestCache.set(installed.id, { latest, at: now });
 				this._updateCacheDirty = true;
 				this._persistUpdateCache();
+			} else if (this._updateLatestCache.delete(installed.id)) {
+				// 已无稳定版本：清掉过期条目，后台补查后不再留着旧更新行
+				this._updateCacheDirty = true;
+				this._persistUpdateCache();
 			}
 		}
-		// 数字更高才提示：≠ 会把本机更高（预发布装机/BRAT/上游 tag 时序）
-		// 也推成更新，即推荐降级；解析失败视为无更新（宁漏不降级）。
-		if (
-			latest &&
-			(compareNumericVersions(latest, installed.version) ?? 0) > 0
-		) {
-			return {
-				id: installed.id,
-				name: entry.name,
-				author: entry.author,
-				repo: entry.repo,
-				installedVersion: installed.version,
-				latestVersion: latest,
-			};
-		}
-		return null;
+		return latest ? this._buildUpdateEntry(installed, entry, latest) : null;
 	}
 
 	/**
@@ -1532,6 +1650,8 @@ export class OpenplugPickerView extends ItemView {
 				// （会留下整页行 + 过期页码），末页减空时由重绘回收到有内容的页；
 				// 全部更新完则落「目前没有需要更新的插件。」（2026-08-31 空态）。
 				// 已离开主页/重开检测时壳体已被换成 null，重绘不写旧 DOM。
+				// 同时推进 seq：仍在跑的后台补查不得把刚更新的行加回来。
+				this._updatesSeq += 1;
 				this._updatesData = this._updatesData.filter((entry) => entry.id !== u.id);
 				this._renderUpdatesPage();
 			},
@@ -1549,7 +1669,8 @@ export class OpenplugPickerView extends ItemView {
 		const seq = ++this._picksSeq;
 		const installed = new Set(
 			(await this._enumerateInstalledPlugins()).map((i) => i.id),
-		);		if (seq !== this._picksSeq) {
+		);
+		if (seq !== this._picksSeq) {
 			return;
 		}
 		const picks = AUTHOR_PICKS.filter((p) => !installed.has(p.id));
@@ -1617,6 +1738,9 @@ export class OpenplugPickerView extends ItemView {
 		errorLabel = "安装失败",
 	): Promise<void> {
 		btn.disabled = true;
+		// 宿主按钮加载态（核心 `ButtonComponent.setLoading` 同款类）：下载期间
+		// 隐去按钮文字、换成旋转指示，列表里不再一直显示「安装/更新」。
+		btn.addClass("mod-loading");
 		const task = this._acquirePluginTask(id);
 		const line = task.line;
 		const progressText = (done: number): string =>
@@ -1664,6 +1788,9 @@ export class OpenplugPickerView extends ItemView {
 			}
 			btn.disabled = false;
 		} finally {
+			// 成功时详情卡按钮保持禁用（原行为），但加载指示必须收掉：
+			// 否则按钮会一直转圈，误示仍在下载。
+			btn.removeClass("mod-loading");
 			this._releasePluginTask(id, task);
 		}
 	}
@@ -1799,6 +1926,7 @@ export class OpenplugPickerView extends ItemView {
 		theme: ThemeListItem,
 	): Promise<void> {
 		btn.disabled = true;
+		btn.addClass("mod-loading");
 		const line = this._bannerLine();
 		let done = 0;
 		const progress = (): void => {
@@ -1818,6 +1946,8 @@ export class OpenplugPickerView extends ItemView {
 		} catch (e) {
 			line.update(`安装失败：${String(e)}`, "is-error");
 			btn.disabled = false;
+		} finally {
+			btn.removeClass("mod-loading");
 		}
 	}
 }
