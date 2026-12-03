@@ -9,6 +9,7 @@ import {
 	buildClassMap,
 	createClassRewriter,
 } from "./scripts/class-mangle.mjs";
+import { slimBundle } from "./scripts/bundle-slim.mjs";
 
 const banner = `/*
 OpenPlug - install official Obsidian community plugins via domestic mirrors.
@@ -20,7 +21,7 @@ const RELEASE_DIR = "dist/release";
 const JS_FILE = `${RELEASE_DIR}/main.js`;
 const CSS_FILE = `${RELEASE_DIR}/styles.css`;
 
-/** 产物里的 CSS 类名缩成 `op-` + 2 位短码（表见 `scripts/class-mangle.mjs`）。
+/** 产物里的 CSS 类名缩成 `op-` + 短码（先 1 位，表见 `scripts/class-mangle.mjs`）。
  * 源码保留可读类名；CSS 与 JS 必须同一张表，否则选择器失配。 */
 function mangleClasses(file) {
 	const rewrite = createClassRewriter(buildClassMap());
@@ -101,11 +102,17 @@ const context = await esbuild.context({
 				{
 					name: "op-class-mangle",
 					setup(build) {
-						build.onEnd((result) => {
-							if (!result.errors.length) {
-								mangleClasses(JS_FILE);
-							}
-						});
+					build.onEnd((result) => {
+						if (!result.errors.length) {
+							mangleClasses(JS_FILE);
+							// 类名缩写后再做语义等价后处理（require 去重、入口
+							// interop 收直、重复字符串提升）；断言在两者之后。
+							const slim = slimBundle(JS_FILE);
+							console.log(
+								`slim main.js: ${slim.before} -> ${slim.after} bytes`,
+							);
+						}
+					});
 					},
 				},
 			]
@@ -124,6 +131,11 @@ if (prod) {
 		logLevel: "error",
 	});
 	mangleClasses(CSS_FILE);
+	// 等价压缩：`0px` → `0`（长度/位移上下文安全；数字前的 0px 由前后断言排除）。
+	const css = fs
+		.readFileSync(CSS_FILE, "utf8")
+		.replace(/(?<![\w.-])0px\b/g, "0");
+	fs.writeFileSync(CSS_FILE, css);
 	assertMangling();
 	for (const f of ["manifest.json", "versions.json"]) {
 		if (fs.existsSync(f)) {

@@ -116,6 +116,8 @@ export default class OpenplugPlugin extends Plugin {
 		this.addCommand({
 			id: "open-installer",
 			name: "打开插件/主题安装器",
+			// Same glyph as the ribbon entry that opens this same view.
+			icon: "shopping-cart",
 			callback: () => {
 				void this.openView();
 			},
@@ -123,6 +125,8 @@ export default class OpenplugPlugin extends Plugin {
 		this.addCommand({
 			id: "open-forum",
 			name: "打开中文论坛",
+			// Same glyph the forum view paints on a reply action (forum-view.ts).
+			icon: "message-square",
 			callback: () => {
 				void openForumView(this.app);
 			},

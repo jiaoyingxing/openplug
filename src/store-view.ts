@@ -23,6 +23,19 @@ import {
 	StorePage,
 	StoreSort,
 } from "./store";
+import {
+	uiAddClass,
+	uiButton,
+	uiDiv,
+	uiDivText,
+	uiEl,
+	uiOnClick,
+	uiRemoveClass,
+	uiSetAttr,
+	uiSpan,
+	uiSpanText,
+	uiToggleClass,
+} from "./dom";
 
 /** 商店数据不可用的统一错误文案（开关关闭与请求失败共用一处）。 */
 const STORE_UNAVAILABLE_MESSAGE = "商店数据暂时不可用，请稍后重试。";
@@ -72,9 +85,9 @@ export class StoreSection {
 		}
 		if (this._addButtonRootEl !== host) {
 			this._addButtonRootEl?.empty();
-			this._addButtonRootEl?.removeClass("op-store-add-host");
+			uiRemoveClass(this._addButtonRootEl, "op-store-add-host");
 			host.empty();
-			host.addClass("op-store-add-host");
+			uiAddClass(host, "op-store-add-host");
 			this._addButtonRootEl = host;
 			this._buildAddButton(host);
 		}
@@ -87,7 +100,7 @@ export class StoreSection {
 		this._anchorEl = container;
 		if (!this._resultsRootEl) {
 			container.empty();
-			this._resultsRootEl = container.createDiv({ cls: "op-store" });
+			this._resultsRootEl = uiDiv(container, "op-store");
 			this._buildResults(this._resultsRootEl);
 		} else {
 			container.empty();
@@ -123,7 +136,7 @@ export class StoreSection {
 		this._modal?.close();
 		this._modal = null;
 		this._addButtonRootEl?.empty();
-		this._addButtonRootEl?.removeClass("op-store-add-host");
+		uiRemoveClass(this._addButtonRootEl, "op-store-add-host");
 		this._addButtonRootEl = null;
 		this._resultsRootEl?.remove();
 		this._resultsRootEl = null;
@@ -172,40 +185,36 @@ export class StoreSection {
 	}
 
 	private _buildAddButton(host: HTMLElement): void {
-		const add = host.createEl("button", { cls: "op-store-add" });
-		const addIcon = add.createSpan({ cls: "op-store-add-icon" });
+		const add = uiEl(host, "button", "op-store-add");
+		const addIcon = uiSpan(add, "op-store-add-icon");
 		setIcon(addIcon, "plus");
-		add.createSpan({ text: "分类筛选" });
-		add.addEventListener("click", () => this._openCategoryModal());
+		uiSpan(add, { text: "分类筛选" });
+		uiOnClick(add, () => this._openCategoryModal());
 	}
 
 	private _buildResults(card: HTMLElement): void {
-		const filterRow = card.createDiv({ cls: "op-store-toolbar" });
-		this._chipsEl = filterRow.createDiv({
-			cls: "op-store-chips is-hidden",
-		});
+		const filterRow = uiDiv(card, "op-store-toolbar");
+		this._chipsEl = uiDiv(filterRow, "op-store-chips is-hidden");
 		this._chipsEl.setAttribute("role", "list");
-		const controls = filterRow.createDiv({ cls: "op-store-controls" });
-		const sortEl = controls.createEl("select", { cls: "dropdown" });
+		const controls = uiDiv(filterRow, "op-store-controls");
+		const sortEl = uiEl(controls, "select", "dropdown");
 		sortEl.setAttribute("aria-label", "排序");
-		sortEl.createEl("option", { value: "downloads", text: "热门" });
-		sortEl.createEl("option", { value: "updated", text: "最近更新" });
-		sortEl.createEl("option", { value: "name", text: "名称" });
+		uiEl(sortEl, "option", { value: "downloads", text: "热门" });
+		uiEl(sortEl, "option", { value: "updated", text: "最近更新" });
+		uiEl(sortEl, "option", { value: "name", text: "名称" });
 		sortEl.value = this._sort;
 		sortEl.addEventListener("change", () => {
 			this._sort = sortEl.value as StoreSort;
 			this._page = 1;
 			void this._refreshResults();
 		});
-		const clear = controls.createEl("button", {
-			cls: "op-close op-store-clear",
-		});
+		const clear = uiEl(controls, "button", "op-close op-store-clear");
 		setIcon(clear, "x");
 		clear.setAttribute("aria-label", "清空筛选");
-		clear.addEventListener("click", () => this.clearCategories());
+		uiOnClick(clear, () => this.clearCategories());
 
-		this._statusEl = card.createDiv({ cls: "op-store-status is-hidden" });
-		this._listEl = card.createDiv({ cls: "op-store-list is-hidden" });
+		this._statusEl = uiDiv(card, "op-store-status is-hidden");
+		this._listEl = uiDiv(card, "op-store-list is-hidden");
 
 		this._pager = createPager(
 			card,
@@ -232,7 +241,8 @@ export class StoreSection {
 
 	private _updateVisibility(): void {
 		const active = this._selectedTags.size > 0;
-		this._resultsRootEl?.toggleClass(
+		uiToggleClass(
+			this._resultsRootEl,
 			"is-hidden",
 			!active || this._searchActive,
 		);
@@ -241,7 +251,7 @@ export class StoreSection {
 		}
 		this._requestSeq += 1;
 		this._loading = false;
-		this._statusEl?.addClass("is-hidden");
+		uiAddClass(this._statusEl, "is-hidden");
 		this._statusEl?.empty();
 		this._pager?.hide();
 		this._listEl?.empty();
@@ -285,7 +295,7 @@ export class StoreSection {
 		this._loading = true;
 		this._setStatus("正在加载插件…");
 		this._listEl?.empty();
-		this._listEl?.addClass("is-hidden");
+		uiAddClass(this._listEl, "is-hidden");
 		this._pager?.hide();
 		const key = this._currentKey();
 		try {
@@ -316,29 +326,26 @@ export class StoreSection {
 			return;
 		}
 		el.empty();
-		el.removeClass("is-hidden");
-		el.removeClass("is-error");
-		el.createSpan({ text });
+		uiRemoveClass(el, "is-hidden");
+		uiRemoveClass(el, "is-error");
+		uiSpan(el, { text });
 	}
 
 	private _renderError(message: string, retry = true): void {
 		this._listEl?.empty();
-		this._listEl?.addClass("is-hidden");
+		uiAddClass(this._listEl, "is-hidden");
 		this._pager?.hide();
 		const el = this._statusEl;
 		if (!el) {
 			return;
 		}
 		el.empty();
-		el.removeClass("is-hidden");
-		el.addClass("is-error");
-		el.createSpan({ text: message });
+		uiRemoveClass(el, "is-hidden");
+		uiAddClass(el, "is-error");
+		uiSpan(el, { text: message });
 		if (retry && STORE_ONLINE_ENABLED) {
-			const button = el.createEl("button", {
-				cls: "op-store-retry",
-				text: "重试",
-			});
-			button.addEventListener("click", () => {
+			const button = uiButton(el, "op-store-retry", "重试");
+			uiOnClick(button, () => {
 				void this._loadCategories();
 				void this._refreshResults();
 			});
@@ -346,14 +353,14 @@ export class StoreSection {
 	}
 
 	private _renderResults(result: StorePage): void {
-		this._statusEl?.addClass("is-hidden");
+		uiAddClass(this._statusEl, "is-hidden");
 		this._statusEl?.empty();
 		const list = this._listEl;
 		if (!list) {
 			return;
 		}
 		list.empty();
-		list.removeClass("is-hidden");
+		uiRemoveClass(list, "is-hidden");
 		const pages = Math.max(1, Math.ceil(result.found / STORE_PAGE_SIZE));
 		if (this._page > pages) {
 			this._page = pages;
@@ -362,10 +369,7 @@ export class StoreSection {
 		}
 		this._pages = pages;
 		if (result.hits.length === 0) {
-			list.createDiv({
-				cls: "op-store-empty",
-				text: "这个分类下暂时没有插件。",
-			});
+			uiDivText(list, "op-store-empty", "这个分类下暂时没有插件。");
 			this._pager?.hide();
 			return;
 		}
@@ -383,11 +387,11 @@ export class StoreSection {
 		if (!slug) {
 			return;
 		}
-		const row = list.createDiv({ cls: "op-result op-store-row" });
-		row.setAttr("role", "button");
-		row.setAttr("tabindex", "0");
-		const head = row.createDiv({ cls: "op-result-head" });
-		head.createDiv({ cls: "op-result-name", text: doc.name ?? slug });
+		const row = uiDiv(list, "op-result op-store-row");
+		uiSetAttr(row, "role", "button");
+		uiSetAttr(row, "tabindex", "0");
+		const head = uiDiv(row, "op-result-head");
+		uiDivText(head, "op-result-name", doc.name ?? slug);
 
 		const parts: string[] = [];
 		const author = doc.authors?.join(", ").trim() ?? "";
@@ -402,19 +406,13 @@ export class StoreSection {
 			parts.push(`上次更新 ${updated}`);
 		}
 		if (parts.length > 0) {
-			row.createDiv({ cls: "op-result-desc", text: parts.join(" · ") });
+			uiDivText(row, "op-result-desc", parts.join(" · "));
 		}
 		if (doc.short_desc) {
-			row.createDiv({
-				cls: "op-result-desc op-store-desc",
-				text: doc.short_desc,
-			});
+			uiDivText(row, "op-result-desc op-store-desc", doc.short_desc);
 			const preset = getPresetTranslation(slug);
 			if (preset) {
-				row.createDiv({
-					cls: "op-result-trans op-desc-trans",
-					text: preset,
-				});
+				uiDivText(row, "op-result-trans op-desc-trans", preset);
 			}
 		}
 
@@ -427,7 +425,7 @@ export class StoreSection {
 				updated,
 			});
 		};
-		row.addEventListener("click", open);
+		uiOnClick(row, open);
 		row.addEventListener("keydown", (event) => {
 			if (event.key === "Enter" || event.key === " ") {
 				event.preventDefault();
@@ -453,25 +451,22 @@ export class StoreSection {
 		}
 		el.empty();
 		if (this._selectedTags.size === 0) {
-			el.addClass("is-hidden");
+			uiAddClass(el, "is-hidden");
 			return;
 		}
-		el.removeClass("is-hidden");
+		uiRemoveClass(el, "is-hidden");
 		for (const slug of this._selectedTags) {
 			const meta = getCategoryMeta(slug);
-			const chip = el.createDiv({
+			const chip = uiDiv(el, {
 				cls: "op-store-chip",
 				attr: { role: "listitem" },
 			});
-			chip.createSpan({
-				cls: "op-store-chip-label",
-				text: meta.label,
-			});
+			uiSpanText(chip, "op-store-chip-label", meta.label);
 			const remove = new ExtraButtonComponent(chip);
 			remove.setIcon("x");
 			remove.setTooltip(`移除 ${meta.label}`);
 			remove.onClick(() => this.toggleCategory(slug));
-			remove.extraSettingsEl.addClass("op-store-chip-remove");
+			uiAddClass(remove.extraSettingsEl, "op-store-chip-remove");
 			remove.extraSettingsEl.setAttribute(
 				"aria-label",
 				`移除 ${meta.label}`,
@@ -512,22 +507,19 @@ class CategoryModal extends FuzzySuggestModal<CategoryOption> {
 
 	renderSuggestion(match: FuzzyMatch<CategoryOption>, el: HTMLElement): void {
 		const option = match.item;
-		el.addClass("op-store-suggest-item");
+		uiAddClass(el, "op-store-suggest-item");
 		el.empty();
-		const icon = el.createSpan({ cls: "op-store-suggest-icon" });
+		const icon = uiSpan(el, "op-store-suggest-icon");
 		setIcon(icon, option.icon);
 		if (!icon.querySelector("svg")) {
 			icon.empty();
 			setIcon(icon, "tag");
 		}
-		el.createSpan({ cls: "op-store-suggest-label", text: option.label });
+		uiSpanText(el, "op-store-suggest-label", option.label);
 		if (option.count !== null) {
-			el.createSpan({
-				cls: "op-store-suggest-count",
-				text: option.count.toLocaleString("zh-CN"),
-			});
+			uiSpanText(el, "op-store-suggest-count", option.count.toLocaleString("zh-CN"));
 		}
-		const check = el.createSpan({ cls: "op-store-suggest-check" });
+		const check = uiSpan(el, "op-store-suggest-check");
 		if (this._store.isSelected(option.slug)) {
 			setIcon(check, "check");
 		}

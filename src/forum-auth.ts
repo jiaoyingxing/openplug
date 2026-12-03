@@ -6,6 +6,16 @@ import {
 	FORUM_USER_AGENT,
 } from "./consts";
 import { openExternal, withTimeout } from "./util";
+import {
+	uiAddClass,
+	uiButton,
+	uiDiv,
+	uiDivText,
+	uiOnClick,
+	uiSetText,
+	uiSpan,
+	uiToggleClass,
+} from "./dom";
 
 const AUTH_SECRET_ID = "openplug-forum-auth";
 /** 身份读取失败/未回名时的通用账号名（同 Module 内多处兜底共用一份）。 */
@@ -168,32 +178,20 @@ export class ForumAuthModal extends Modal {
 
 	onOpen(): void {
 		this._closed = false;
-		this.modalEl.addClass("op-forum-auth-modal");
-		this.titleEl.setText("登录论坛");
+		uiAddClass(this.modalEl, "op-forum-auth-modal");
+		uiSetText(this.titleEl, "登录论坛");
 		this.contentEl.empty();
-		this._codeEl = this.contentEl.createDiv({
-			cls: "op-forum-auth-code",
-			text: CODE_PENDING_TEXT,
-		});
+		this._codeEl = uiDivText(this.contentEl, "op-forum-auth-code", CODE_PENDING_TEXT);
 		this._codeEl.hidden = true;
-		const actions = this.contentEl.createDiv({
-			cls: "op-forum-auth-actions",
-		});
-		this._actionBtn = actions.createEl("button", {
-			text: "准备中…",
-			cls: "mod-cta",
-		});
+		const actions = uiDiv(this.contentEl, "op-forum-auth-actions");
+		this._actionBtn = uiButton(actions, "mod-cta", "准备中…");
 		this._actionBtn.disabled = true;
-		this._actionBtn.addEventListener("click", () => this._onAction());
+		uiOnClick(this._actionBtn, () => this._onAction());
 
-		this._statusRowEl = this.contentEl.createDiv({
-			cls: "op-forum-auth-status",
-		});
+		this._statusRowEl = uiDiv(this.contentEl, "op-forum-auth-status");
 		this._statusRowEl.hidden = true;
-		this._spinnerEl = this._statusRowEl.createDiv({
-			cls: "op-forum-spinner",
-		});
-		this._statusEl = this._statusRowEl.createSpan();
+		this._spinnerEl = uiDiv(this._statusRowEl, "op-forum-spinner");
+		this._statusEl = uiSpan(this._statusRowEl);
 		void this._start();
 	}
 
@@ -216,12 +214,12 @@ export class ForumAuthModal extends Modal {
 		this._pollFailures = 0;
 		this._actionMode = "open";
 		if (this._actionBtn) {
-			this._actionBtn.setText("准备中…");
+			uiSetText(this._actionBtn, "准备中…");
 			this._actionBtn.disabled = true;
 		}
 		this._hideStatus();
 		if (this._codeEl) {
-			this._codeEl.setText(CODE_PENDING_TEXT);
+			uiSetText(this._codeEl, CODE_PENDING_TEXT);
 			this._codeEl.hidden = true;
 		}
 		try {
@@ -282,12 +280,12 @@ export class ForumAuthModal extends Modal {
 					? data.interval * 1000
 					: POLL_INTERVAL_MS;
 			if (this._codeEl) {
-				this._codeEl.setText(data.user_code);
+				uiSetText(this._codeEl, data.user_code);
 				this._codeEl.hidden = false;
 			}
 			this._actionMode = "open";
 			if (this._actionBtn) {
-				this._actionBtn.setText("打开论坛授权");
+				uiSetText(this._actionBtn, "打开论坛授权");
 				this._actionBtn.disabled = false;
 			}
 		} catch (error) {
@@ -470,7 +468,7 @@ export class ForumAuthModal extends Modal {
 		try {
 			openExternal(this._verificationUrl);
 			this._setStatus("等待确认…", true, false);
-			this._actionBtn?.setText("重新打开");
+			uiSetText(this._actionBtn, "重新打开");
 			if (!this._pollingActive) {
 				this._pollingActive = true;
 				this._schedulePoll();
@@ -491,9 +489,9 @@ export class ForumAuthModal extends Modal {
 		spinner: boolean,
 		error: boolean,
 	): void {
-		this._statusEl?.setText(text);
+		uiSetText(this._statusEl, text);
 		if (this._statusEl) {
-			this._statusEl.toggleClass("is-error", error);
+			uiToggleClass(this._statusEl, "is-error", error);
 		}
 		if (this._statusRowEl) {
 			this._statusRowEl.hidden = false;
@@ -513,7 +511,7 @@ export class ForumAuthModal extends Modal {
 		this._stopPolling();
 		this._actionMode = "retry";
 		if (this._actionBtn) {
-			this._actionBtn.setText("重试");
+			uiSetText(this._actionBtn, "重试");
 			this._actionBtn.disabled = false;
 		}
 		this._setStatus(message, false, true);

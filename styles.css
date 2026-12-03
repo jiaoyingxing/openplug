@@ -8,10 +8,11 @@
 	box-sizing: border-box;
 }
 
+/* 纵向节奏统一由 `.op-body` 的上内距发放首个模块的 24px（见下方 .op-body），
+   顶栏只管自己内部的间距，不再向下补一段——否则首块变 32px。 */
 .op-topbar {
 	background: transparent;
 	padding-top: var(--size-4-2);
-	padding-bottom: var(--size-4-2);
 }
 
 .op-banner {
@@ -93,8 +94,15 @@
 	width: auto;
 }
 
+/* 纵向节奏只由三处发放，卡片自身不带外边距（2026-12-02 用户要求系统性
+   收束，对照图见每日志）：
+   1) 本规则：页面首个模块距搜索栏 24px；
+   2) `.op-heading`：板块标题上距 24px、标题到下卡 16px（官方设置组节奏）；
+   3) `.op-store` 的下边距：同一区域里相邻的两张卡 12px。
+   主页首块、筛选结果卡、详情信息卡都靠 (1) 对齐；调首块只改这里。 */
 .op-body {
 	display: block;
+	padding-top: var(--size-4-6);
 }
 
 .op-result {
@@ -139,9 +147,13 @@
 	line-height: var(--line-height-tight);
 }
 
-/* 分类筛选：添加按钮在顶行；chips/排序在下一行；结果卡在正文。 */
+/* 分类筛选：添加按钮在顶行；chips/排序在下一行；结果卡在正文。
+   上边距归零、只保留下边距 12px（2026-12-02 间距收束）：它上方是搜索栏
+   或状态行，首块 24px 已由 .op-body 发放；下方是同区域的社区卡，按
+   「同一区域相邻两卡 12px」发放，此前是 0（两卡相切，用户截图反馈）。 */
 .op-store {
-	margin-top: var(--size-4-4);
+	margin-top: 0;
+	margin-bottom: var(--size-4-3);
 	padding: var(--size-4-3);
 }
 
@@ -412,9 +424,11 @@ body.is-phone .op-pager-btn {
 	padding: 6px 10px;
 }
 
+/* 主页内容壳：上内距去掉（首块 24px 由 .op-body 统一发放），底部保留
+   原有的 8px 收尾。 */
 .op-empty {
 	color: var(--text-muted);
-	padding: var(--size-4-2) 0;
+	padding: 0 0 var(--size-4-2);
 }
 
 /* 壳外板块标题：对齐官方设置组标题（.setting-item-heading 规格：
@@ -448,9 +462,12 @@ body.is-phone .op-pager-btn {
    最下面，注句并入使用方式卡）。2026-10-25 起「作者精选」复用同一张
    板块卡与行样式（用户要求列表结构 + 安装按钮向更新板块对齐）；标题
    同样在壳外，故卡内不放标题。2026-11-21 起顶部社区卡也复用该表面，
-   行名在卡内（见 view.ts 社区卡）。 */
+   行名在卡内（见 view.ts 社区卡）。
+   2026-12-02 间距收束：上边距归零——上方必有 .op-heading（下距 16px），
+   卡自己再带 12px 只会被外边距折叠吞掉、读起来像两处都在管；板块间距
+   由标题的上距 24px 单独负责。 */
 .op-updates {
-	margin-top: var(--size-4-3);
+	margin-top: 0;
 	padding: var(--size-4-3);
 	/* 翻页后滚回板块顶部：与 .op-store-anchor 同值 */
 	scroll-margin-top: 60px;
@@ -650,9 +667,12 @@ body.op-ios:not(.theme-dark) .op-setting-items {
 	margin-top: var(--size-4-2);
 }
 
+/* 详情信息卡/主题卡：上边距归零（2026-12-02 间距收束）——它是正文首块，
+   到搜索栏的 24px 由 .op-body 统一发放；此前自带 12px，详情页首距 20px
+   与主页 16px 各说各话。同类卡之间的 12px 仍由下一张卡（.op-actions）负责。 */
 .op-infocard {
 	position: relative;
-	margin-top: var(--size-4-3);
+	margin-top: 0;
 	padding: var(--size-4-3);
 }
 

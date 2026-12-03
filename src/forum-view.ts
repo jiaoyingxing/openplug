@@ -4,7 +4,6 @@ import {
 	Menu,
 	Notice,
 	SearchComponent,
-	WorkspaceLeaf,
 	requestUrl,
 	sanitizeHTMLToDom,
 	setIcon,
@@ -23,10 +22,28 @@ import {
 	loadForumAuth,
 } from "./forum-auth";
 import type { ForumAuthSession } from "./forum-auth";
+import { readLocalCache, writeLocalCache } from "./local-cache";
 import { openExternal, withTimeout } from "./util";
+import {
+	uiAddClass,
+	uiButton,
+	uiDiv,
+	uiDivText,
+	uiEl,
+	uiOnClick,
+	uiSetAttr,
+	uiSetText,
+	uiSpan,
+	uiSpanText,
+	uiToggleClass,
+} from "./dom";
 
 const PAGE_SIZE = 30;
 const SEARCH_DEBOUNCE_MS = 250;
+/** 默认列表首屏缓存（IndexedDB）：分类/关于/最新第一页一起落盘，重开即出。 */
+const FEED_CACHE_KEY = "forum-feed-v1";
+/** 新鲜期内直接用缓存不联网；过期则先显示缓存再后台补查（当日志同口径）。 */
+const FEED_CACHE_TTL_MS = 5 * 60 * 1000;
 
 /**
  * 打开（或复用）内置论坛视图：已有 leaf 就激活，内容未就绪才重设视图状态。
@@ -117,6 +134,48 @@ interface AboutPayload {
 	};
 }
 
+/** 论坛首屏缓存：默认列表（最新/第 1 页）+ 分类 + 关于总话题数。 */
+interface ForumFeedCache {
+	at: number;
+	categories: ForumCategory[];
+	aboutTotal: number | null;
+	topics: ForumTopic[];
+}
+
+/** 落盘数据按结构校验：整份来自同一次 JSON.stringify，抽查每条列表项。 */
+function isForumFeedCache(value: unknown): value is ForumFeedCache {
+	const cache = value as Partial<ForumFeedCache> | null;
+	if (
+		!cache ||
+		typeof cache.at !== "number" ||
+		!Array.isArray(cache.categories) ||
+		!Array.isArray(cache.topics) ||
+		cache.categories.length === 0 ||
+		cache.topics.length === 0 ||
+		(cache.aboutTotal !== null && typeof cache.aboutTotal !== "number")
+	) {
+		return false;
+	}
+	const isCategory = (item: unknown): boolean => {
+		const category = item as Partial<ForumCategory> | null;
+		return (
+			!!category &&
+			typeof category.id === "number" &&
+			typeof category.name === "string"
+		);
+	};
+	const isTopic = (item: unknown): boolean => {
+		const topic = item as Partial<ForumTopic> | null;
+		return (
+			!!topic &&
+			typeof topic.id === "number" &&
+			typeof topic.title === "string" &&
+			typeof topic.posts_count === "number"
+		);
+	};
+	return cache.categories.every(isCategory) && cache.topics.every(isTopic);
+}
+
 /** 论坛视图：公开 JSON 拉取分类/列表/详情，帖子正文经宿主
  * sanitizeHTMLToDom 清洗；登录可选，设备授权后点赞/取消赞、就地回复；
  * 未登录保持只读。 */
@@ -136,7 +195,11 @@ export class ForumView extends ItemView {
 	 *  结果区，见 `_ensureListChrome`。 */
 	private _listResultsEl: HTMLElement | null = null;
 	private _chipsEl: HTMLElement | null = null;
+	/** 翻页条页数文本：关于数据比列表晚到时补写总页数（首开并发加载）。 */
+	private _pagerInfoEl: HTMLElement | null = null;
 	private _categories: ForumCategory[] = [];
+	/** 当前列表数据（默认态时才用于回写首屏缓存）。 */
+	private _lastTopics: ForumTopic[] = [];
 	private _categoryNames = new Map<number, string>();
 	private _categoryTotals = new Map<number, number>();
 	private _aboutTotal: number | null = null;
@@ -158,10 +221,6 @@ export class ForumView extends ItemView {
 	private _requestSeq = 0;
 	private _disposed = false;
 
-	constructor(leaf: WorkspaceLeaf) {
-		super(leaf);
-	}
-
 	getViewType(): string {
 		return VIEW_TYPE_FORUM;
 	}
@@ -179,10 +238,10 @@ export class ForumView extends ItemView {
 		this.contentEl.classList.add("op-forum-view");
 		this.contentEl.empty();
 		this._authSession = loadForumAuth(this.app);
-		this._rootEl = this.contentEl.createDiv({ cls: "op-forum-root" });
+		this._rootEl = uiDiv(this.contentEl, "op-forum-root");
 		this._buildTopbar();
-		this._bodyEl = this._rootEl.createDiv();
-		this.contentEl.addEventListener("click", this._onContentClick);
+		this._bodyEl = uiDiv(this._rootEl);
+		uiOnClick(this.contentEl, this._onContentClick);
 		void this._init();
 	}
 
@@ -206,6 +265,8 @@ export class ForumView extends ItemView {
 		this._searchTimer = null;
 		this._listResultsEl = null;
 		this._chipsEl = null;
+		this._pagerInfoEl = null;
+		this._lastTopics = [];
 		this._currentTopic = null;
 		this._currentTopicId = null;
 	}
@@ -215,17 +276,17 @@ export class ForumView extends ItemView {
 		if (!root) {
 			return;
 		}
-		const bar = root.createDiv({ cls: "op-forum-topbar" });
+		const bar = uiDiv(root, "op-forum-topbar");
 		this._backBtn = this._createIconButton(bar, "chevron-left", "返回", () => {
 			this._goBack();
 		});
 		this._backBtn.disabled = true;
-		bar.createDiv({ cls: "op-forum-spacer" });
-		this._authBtn = bar.createEl("button", {
+		uiDiv(bar, "op-forum-spacer");
+		this._authBtn = uiEl(bar, "button", {
 			cls: "op-forum-auth-entry",
 			attr: { type: "button" },
 		});
-		this._authBtn.addEventListener("click", (event) => {
+		uiOnClick(this._authBtn, (event) => {
 			this._onAuthEntry(event);
 		});
 		this._updateAuthEntry();
@@ -246,13 +307,13 @@ export class ForumView extends ItemView {
 		label: string,
 		onClick: () => void,
 	): HTMLButtonElement {
-		const btn = parent.createEl("button", {
+		const btn = uiEl(parent, "button", {
 			cls: "clickable-icon op-forum-icon-btn",
 			attr: { "aria-label": label },
 		});
 		setIcon(btn, icon);
 		setTooltip(btn, label);
-		btn.addEventListener("click", onClick);
+		uiOnClick(btn, onClick);
 		return btn;
 	}
 
@@ -262,18 +323,18 @@ export class ForumView extends ItemView {
 			return;
 		}
 		const session = this._authSession;
-		btn.toggleClass("is-login", !session);
-		btn.toggleClass("is-account", !!session);
+		uiToggleClass(btn, "is-login", !session);
+		uiToggleClass(btn, "is-account", !!session);
 		if (session) {
 			const display = session.name || session.username;
 			const initial = Array.from(display.trim())[0] ?? "论";
-			btn.setText(initial.toUpperCase());
-			btn.setAttr("aria-label", `论坛账号：${display}`);
+			uiSetText(btn, initial.toUpperCase());
+			uiSetAttr(btn, "aria-label", `论坛账号：${display}`);
 			setTooltip(btn, display);
 			return;
 		}
-		btn.setText("登录");
-		btn.setAttr("aria-label", "登录中文论坛");
+		uiSetText(btn, "登录");
+		uiSetAttr(btn, "aria-label", "登录中文论坛");
 		setTooltip(btn, "登录中文论坛");
 	}
 
@@ -361,13 +422,133 @@ export class ForumView extends ItemView {
 		}
 	}
 
+	/** 首屏优先读本地缓存：命中立即出列表；新鲜期内不联网，过期则先显示再
+	 *  后台补查。无缓存走原三请求并发（列表先调，同步画「正在加载论坛…」）。 */
 	private async _init(): Promise<void> {
-		await this._loadCategories();
-		await this._loadAboutTotal();
+		this._renderStatus("正在加载论坛…");
+		const cached = await this._readFeedCache();
 		if (this._disposed) {
 			return;
 		}
-		await this._loadList();
+		if (cached) {
+			this._applyFeedCache(cached);
+			if (Date.now() - cached.at < FEED_CACHE_TTL_MS) {
+				return;
+			}
+			void this._refreshFeedSilently();
+			return;
+		}
+		await Promise.all([
+			this._loadList(),
+			this._loadCategories(),
+			this._loadAboutTotal(),
+		]);
+		this._maybeWriteFeedCache();
+	}
+
+	private async _readFeedCache(): Promise<ForumFeedCache | null> {
+		const cached = await readLocalCache<ForumFeedCache>(FEED_CACHE_KEY);
+		return cached && isForumFeedCache(cached) ? cached : null;
+	}
+
+	private _applyFeedCache(cache: ForumFeedCache): void {
+		this._categories = cache.categories;
+		this._categoryNames.clear();
+		this._categoryTotals.clear();
+		for (const category of cache.categories) {
+			this._categoryNames.set(category.id, category.name);
+			if (typeof category.topic_count === "number") {
+				this._categoryTotals.set(category.id, category.topic_count);
+			}
+		}
+		this._aboutTotal = cache.aboutTotal;
+		this._totalPages =
+			cache.aboutTotal && cache.aboutTotal > 0
+				? Math.max(1, Math.ceil(cache.aboutTotal / PAGE_SIZE))
+				: 0;
+		this._page = 1;
+		this._renderList(cache.topics);
+	}
+
+	/** 过期缓存先显示后补查：成功则覆盖缓存；用户仍在默认列表顶部时重绘。 */
+	private async _refreshFeedSilently(): Promise<void> {
+		const seq = ++this._requestSeq;
+		try {
+			const [topics] = await Promise.all([
+				this._api<TopicListPayload>("/latest.json?page=0").then(
+					(data) => data.topic_list?.topics ?? [],
+				),
+				this._loadCategories(),
+				this._loadAboutTotal(),
+			]);
+			if (seq !== this._requestSeq || this._disposed || topics.length === 0) {
+				return;
+			}
+			const changed = !this._sameTopicList(this._lastTopics, topics);
+			this._lastTopics = topics;
+			this._maybeWriteFeedCache();
+			if (changed && this._isDefaultListAtTop()) {
+				this._totalPages =
+					this._aboutTotal && this._aboutTotal > 0
+						? Math.max(1, Math.ceil(this._aboutTotal / PAGE_SIZE))
+						: 0;
+				this._renderList(topics);
+			}
+		} catch {
+			// 有缓存时不打扰：保留旧列表，下次打开或手动刷新再试。
+		}
+	}
+
+	private _sameTopicList(a: ForumTopic[], b: ForumTopic[]): boolean {
+		if (a.length !== b.length) {
+			return false;
+		}
+		return a.every((topic, index) => {
+			const next = b[index];
+			return (
+				topic.id === next.id &&
+				topic.title === next.title &&
+				topic.posts_count === next.posts_count &&
+				topic.category_id === next.category_id &&
+				topic.last_posted_at === next.last_posted_at &&
+				topic.views === next.views
+			);
+		});
+	}
+
+	private _isDefaultListAtTop(): boolean {
+		return (
+			this._currentTopicId === null &&
+			!this._query &&
+			this._selectedCategoryId === null &&
+			this._sort === "latest" &&
+			this._page === 1 &&
+			this.contentEl.scrollTop < 64
+		);
+	}
+
+	/** 只缓存默认态（最新/第 1 页/无搜索无分类）；分类或列表未就绪不写，
+	 *  避免把空 chips / 未知页数带进下次首屏。 */
+	private _maybeWriteFeedCache(): void {
+		if (
+			this._disposed ||
+			this._currentTopicId !== null ||
+			this._query ||
+			this._selectedCategoryId !== null ||
+			this._sort !== "latest" ||
+			this._page !== 1 ||
+			this._lastTopics.length === 0 ||
+			this._categories.length === 0
+		) {
+			return;
+		}
+		const cache: ForumFeedCache = {
+			at: Date.now(),
+			categories: this._categories,
+			aboutTotal: this._aboutTotal,
+			topics: this._lastTopics,
+		};
+		void writeLocalCache(FEED_CACHE_KEY, cache);
 	}
 
 	private async _loadCategories(): Promise<void> {
@@ -383,6 +564,10 @@ export class ForumView extends ItemView {
 					this._categoryTotals.set(category.id, category.topic_count);
 				}
 			}
+			// 分类比列表晚到时列表已渲染，只补 chips（不重建外壳，搜索框不丢焦点）。
+			if (this._listResultsEl?.isConnected && this._currentTopicId === null) {
+				this._renderChips();
+			}
 		} catch {
 			// 分类失败不阻塞列表：只保留「全部」。
 		}
@@ -394,10 +579,29 @@ export class ForumView extends ItemView {
 			const total = data.about?.stats?.topics_count;
 			if (typeof total === "number" && total > 0) {
 				this._aboutTotal = total;
+				this._updatePagerTotal();
 			}
 		} catch {
 			// 总页数未知时列表仍可翻页，只是不显示总页数。
 		}
+	}
+
+	/** 关于数据晚于列表返回时补写首屏翻页条总页数；只对「全部/最新」列表
+	 *  生效（搜索、分类、热门的总页数另有来源或不可知）。 */
+	private _updatePagerTotal(): void {
+		const info = this._pagerInfoEl;
+		if (
+			!info?.isConnected ||
+			this._currentTopicId !== null ||
+			this._query ||
+			this._selectedCategoryId !== null ||
+			this._sort !== "latest" ||
+			!this._aboutTotal
+		) {
+			return;
+		}
+		this._totalPages = Math.max(1, Math.ceil(this._aboutTotal / PAGE_SIZE));
+		uiSetText(info, `第 ${this._page} / ${this._totalPages} 页`);
 	}
 
 	private async _loadList(): Promise<void> {
@@ -415,6 +619,7 @@ export class ForumView extends ItemView {
 				return;
 			}
 			this._renderList(topics);
+			this._maybeWriteFeedCache();
 		} catch {
 			if (seq !== this._requestSeq || this._disposed) {
 				return;
@@ -480,10 +685,8 @@ export class ForumView extends ItemView {
 		}
 		body.empty();
 
-		const searchRow = body.createDiv({ cls: "op-forum-search-row" });
-		const searchWrap = searchRow.createDiv({
-			cls: "op-forum-search-wrap",
-		});
+		const searchRow = uiDiv(body, "op-forum-search-row");
+		const searchWrap = uiDiv(searchRow, "op-forum-search-wrap");
 		const search = new SearchComponent(searchWrap);
 		search.setPlaceholder("搜索帖子…");
 		search.setValue(this._query);
@@ -492,7 +695,7 @@ export class ForumView extends ItemView {
 		});
 		this._searchComponent = search;
 
-		const sort = searchRow.createEl("select", {
+		const sort = uiEl(searchRow, "select", {
 			cls: "dropdown op-forum-sort",
 			attr: { "aria-label": "排序" },
 		});
@@ -500,7 +703,7 @@ export class ForumView extends ItemView {
 			["latest", "最新"],
 			["top", "热门"],
 		] as const) {
-			sort.createEl("option", { value, text: label });
+			uiEl(sort, "option", { value, text: label });
 		}
 		sort.value = this._sort;
 		sort.addEventListener("change", () => {
@@ -509,8 +712,8 @@ export class ForumView extends ItemView {
 			void this._loadList();
 		});
 
-		this._chipsEl = body.createDiv({ cls: "op-forum-chips" });
-		const results = body.createDiv();
+		this._chipsEl = uiDiv(body, "op-forum-chips");
+		const results = uiDiv(body);
 		this._listResultsEl = results;
 		return results;
 	}
@@ -532,19 +735,21 @@ export class ForumView extends ItemView {
 		if (!results) {
 			return;
 		}
+		this._lastTopics = topics;
 		results.empty();
 		this._setBackEnabled(false);
 		this._renderChips();
 
 		if (topics.length === 0) {
-			results.createDiv({
-				cls: "op-forum-status",
-				text: this._query
+			uiDivText(
+				results,
+				"op-forum-status",
+				this._query
 					? "没有找到相关帖子。"
 					: "这个分类下暂时没有帖子。",
-			});
+			);
 		} else {
-			const list = results.createDiv({ cls: "op-forum-list" });
+			const list = uiDiv(results, "op-forum-list");
 			for (const topic of topics) {
 				this._renderTopicRow(list, topic);
 			}
@@ -556,30 +761,24 @@ export class ForumView extends ItemView {
 				? this._page < this._totalPages
 				: topics.length >= PAGE_SIZE;
 		if (!this._query && (hasPrev || hasNext || this._totalPages > 1)) {
-			const pager = results.createDiv({ cls: "op-forum-pager" });
-			const prev = pager.createEl("button", {
-				text: "上一页",
-				cls: "op-forum-pager-btn",
-			});
+			const pager = uiDiv(results, "op-forum-pager");
+			const prev = uiButton(pager, "op-forum-pager-btn", "上一页");
 			prev.disabled = !hasPrev;
-			prev.addEventListener("click", () => {
+			uiOnClick(prev, () => {
 				if (this._page > 1) {
 					this._page -= 1;
 					void this._loadList();
 				}
 			});
-			pager.createSpan({
+			this._pagerInfoEl = uiSpan(pager, {
 				text:
 					this._totalPages > 0
 						? `第 ${this._page} / ${this._totalPages} 页`
 						: `第 ${this._page} 页`,
 			});
-			const next = pager.createEl("button", {
-				text: "下一页",
-				cls: "op-forum-pager-btn",
-			});
+			const next = uiButton(pager, "op-forum-pager-btn", "下一页");
 			next.disabled = !hasNext;
-			next.addEventListener("click", () => {
+			uiOnClick(next, () => {
 				if (hasNext) {
 					this._page += 1;
 					void this._loadList();
@@ -587,16 +786,16 @@ export class ForumView extends ItemView {
 			});
 		}
 
-		const footer = results.createDiv({ cls: "op-forum-footer" });
-		footer.createSpan({
+		const footer = uiDiv(results, "op-forum-footer");
+		uiSpan(footer, {
 			text: "内容来自 Obsidian 中文论坛",
 		});
-		const link = footer.createEl("a", {
+		const link = uiEl(footer, "a", {
 			cls: "op-forum-link",
 			text: "在浏览器打开",
 			href: this._currentBrowseUrl(),
 		});
-		link.addEventListener("click", (event) => {
+		uiOnClick(link, (event) => {
 			event.preventDefault();
 			openExternal(this._currentBrowseUrl());
 		});
@@ -615,12 +814,9 @@ export class ForumView extends ItemView {
 		categoryId: number | null,
 		label: string,
 	): void {
-		const chip = parent.createEl("button", {
-			cls: "op-forum-chip",
-			text: label,
-		});
-		chip.toggleClass("is-active", this._selectedCategoryId === categoryId);
-		chip.addEventListener("click", () => {
+		const chip = uiButton(parent, "op-forum-chip", label);
+		uiToggleClass(chip, "is-active", this._selectedCategoryId === categoryId);
+		uiOnClick(chip, () => {
 			if (this._selectedCategoryId === categoryId) {
 				return;
 			}
@@ -635,39 +831,27 @@ export class ForumView extends ItemView {
 	}
 
 	private _renderTopicRow(parent: HTMLElement, topic: ForumTopic): void {
-		const row = parent.createDiv({ cls: "op-forum-topic" });
-		row.setAttr("role", "button");
-		row.setAttr("tabindex", "0");
-		row.createDiv({
-			cls: "op-forum-topic-title",
-			text: topic.title,
-		});
-		const meta = row.createDiv({ cls: "op-forum-topic-meta" });
+		const row = uiDiv(parent, "op-forum-topic");
+		uiSetAttr(row, "role", "button");
+		uiSetAttr(row, "tabindex", "0");
+		uiDivText(row, "op-forum-topic-title", topic.title);
+		const meta = uiDiv(row, "op-forum-topic-meta");
 		if (topic.category_id) {
-			meta.createSpan({
-				cls: "op-forum-topic-cat",
-				text: this._categoryName(topic.category_id),
-			});
+			uiSpanText(meta, "op-forum-topic-cat", this._categoryName(topic.category_id));
 		}
 		if (topic.last_posted_at) {
-			meta.createSpan({
+			uiSpan(meta, {
 				text: this._relativeTime(topic.last_posted_at),
 			});
 		}
 		if (typeof topic.views === "number") {
-			meta.createSpan({
-				cls: "op-forum-topic-views",
-				text: `${topic.views} 浏览`,
-			});
+			uiSpanText(meta, "op-forum-topic-views", `${topic.views} 浏览`);
 		}
-		row.createSpan({
-			cls: "op-forum-topic-replies",
-			text: `${topic.posts_count} 回复`,
-		});
+		uiSpanText(row, "op-forum-topic-replies", `${topic.posts_count} 回复`);
 		const open = (): void => {
 			void this._openTopicById(topic.id);
 		};
-		row.addEventListener("click", open);
+		uiOnClick(row, open);
 		row.addEventListener("keydown", (event) => {
 			if (event.key === "Enter" || event.key === " ") {
 				event.preventDefault();
@@ -741,47 +925,41 @@ export class ForumView extends ItemView {
 		body.empty();
 		this._setBackEnabled(true);
 		this._localReplyEl = null;
-		const panel = body.createDiv({ cls: "op-forum-detail" });
-		const head = panel.createDiv({ cls: "op-forum-topic-head" });
-		head.createEl("h2", {
+		const panel = uiDiv(body, "op-forum-detail");
+		const head = uiDiv(panel, "op-forum-topic-head");
+		uiEl(head, "h2", {
 			cls: "op-forum-topic-head-title",
 			text: detail.title,
 		});
-		const meta = head.createDiv({ cls: "op-forum-topic-head-meta" });
+		const meta = uiDiv(head, "op-forum-topic-head-meta");
 		if (detail.category_id) {
-			meta.createSpan({
-				cls: "op-forum-topic-cat",
-				text: this._categoryName(detail.category_id),
-			});
+			uiSpanText(meta, "op-forum-topic-cat", this._categoryName(detail.category_id));
 		}
-		meta.createSpan({ text: `${detail.posts_count} 回复` });
+		uiSpan(meta, { text: `${detail.posts_count} 回复` });
 		if (typeof detail.views === "number") {
-			meta.createSpan({
-				cls: "op-forum-topic-views",
-				text: `${detail.views} 浏览`,
-			});
+			uiSpanText(meta, "op-forum-topic-views", `${detail.views} 浏览`);
 		}
 		if (detail.last_posted_at) {
-			meta.createSpan({
+			uiSpan(meta, {
 				text: `最后回复 ${this._relativeTime(detail.last_posted_at)}`,
 			});
 		}
-		this._postsEl = panel.createDiv();
+		this._postsEl = uiDiv(panel);
 		this._appendPosts(detail.post_stream?.posts ?? []);
 		if (this._loadedPostIds.size >= this._topicStreamLength) {
 			this._postsDrained = true;
 		}
-		this._sentinelEl = panel.createDiv({ cls: "op-forum-sentinel" });
-		this._footerEl = panel.createDiv({ cls: "op-forum-footer" });
-		this._footerEl.createSpan({
+		this._sentinelEl = uiDiv(panel, "op-forum-sentinel");
+		this._footerEl = uiDiv(panel, "op-forum-footer");
+		uiSpan(this._footerEl, {
 			text: "内容来自 Obsidian 中文论坛",
 		});
-		const link = this._footerEl.createEl("a", {
+		const link = uiEl(this._footerEl, "a", {
 			cls: "op-forum-link",
 			text: "查看原帖",
 			href: `${FORUM_BASE}/t/${detail.id}`,
 		});
-		link.addEventListener("click", (event) => {
+		uiOnClick(link, (event) => {
 			event.preventDefault();
 			openExternal(`${FORUM_BASE}/t/${detail.id}`);
 		});
@@ -816,21 +994,15 @@ export class ForumView extends ItemView {
 		if (!host) {
 			throw new Error("论坛帖子容器不可用");
 		}
-		const item = host.createDiv({ cls: "op-forum-post" });
-		item.setAttr("data-post-id", String(post.id));
-		const head = item.createDiv({ cls: "op-forum-post-head" });
-		head.createSpan({
-			cls: "op-forum-post-author",
-			text: post.username || "匿名",
-		});
+		const item = uiDiv(host, "op-forum-post");
+		uiSetAttr(item, "data-post-id", String(post.id));
+		const head = uiDiv(item, "op-forum-post-head");
+		uiSpanText(head, "op-forum-post-author", post.username || "匿名");
 		if (post.post_number === 1) {
-			head.createSpan({ cls: "op-forum-post-badge", text: "楼主" });
+			uiSpanText(head, "op-forum-post-badge", "楼主");
 		}
-		head.createSpan({
-			cls: "op-forum-post-time",
-			text: this._formatDateTime(post.created_at),
-		});
-		const content = item.createDiv({ cls: "op-forum-post-body" });
+		uiSpanText(head, "op-forum-post-time", this._formatDateTime(post.created_at));
+		const content = uiDiv(item, "op-forum-post-body");
 		const fragment = sanitizeHTMLToDom(post.cooked);
 		this._stripDiscourseLightboxes(fragment);
 		content.appendChild(fragment);
@@ -839,8 +1011,8 @@ export class ForumView extends ItemView {
 	}
 
 	private _renderPostActions(parent: HTMLElement, post: ForumPost): void {
-		const actions = parent.createDiv({ cls: "op-forum-post-actions" });
-		const like = actions.createEl("button", {
+		const actions = uiDiv(parent, "op-forum-post-actions");
+		const like = uiEl(actions, "button", {
 			cls: "op-forum-action",
 			attr: { type: "button", "aria-label": "点赞" },
 		});
@@ -849,33 +1021,30 @@ export class ForumView extends ItemView {
 		);
 		const liked = !!summary?.acted;
 		const count = summary?.count ?? 0;
-		like.toggleClass("is-liked", liked);
+		uiToggleClass(like, "is-liked", liked);
 		// 服务端响应缺 actions_summary 时，切换点赞按这里记的基数加减；
 		// 渲染时不同步写下，回退会从 0 起算（2026-12-02 代码核对发现）。
 		like.dataset.count = String(count);
-		const likeIcon = like.createSpan({ cls: "op-forum-action-icon" });
+		const likeIcon = uiSpan(like, "op-forum-action-icon");
 		setIcon(likeIcon, "heart");
-		like.createSpan({
-			cls: "op-forum-action-count",
-			text: String(count),
-		});
-		like.setAttr("aria-pressed", liked ? "true" : "false");
+		uiSpanText(like, "op-forum-action-count", String(count));
+		uiSetAttr(like, "aria-pressed", liked ? "true" : "false");
 		setTooltip(like, liked ? "取消点赞" : "点赞");
-		like.addEventListener("click", () => {
+		uiOnClick(like, () => {
 			void this._toggleLike(post, like);
 		});
-		const reply = actions.createEl("button", {
+		const reply = uiEl(actions, "button", {
 			cls: "op-forum-action",
 			attr: { type: "button", "aria-label": "回复" },
 		});
-		const replyIcon = reply.createSpan({ cls: "op-forum-action-icon" });
+		const replyIcon = uiSpan(reply, "op-forum-action-icon");
 		setIcon(replyIcon, "message-square");
-		reply.createSpan({ text: "回复" });
+		uiSpan(reply, { text: "回复" });
 		setTooltip(reply, "回复");
-		reply.addEventListener("click", () => {
+		uiOnClick(reply, () => {
 			this._openComposer(post, parent);
 		});
-		parent.createDiv({ cls: "op-forum-composer-host" });
+		uiDiv(parent, "op-forum-composer-host");
 	}
 
 	private async _toggleLike(
@@ -926,12 +1095,12 @@ export class ForumView extends ItemView {
 					Number(btn.dataset.count ?? "0") +
 						(nextLiked ? 1 : -1),
 				);
-			btn.toggleClass("is-liked", nextLiked);
+			uiToggleClass(btn, "is-liked", nextLiked);
 			btn.dataset.count = String(nextCount);
-			btn.setAttr("aria-pressed", nextLiked ? "true" : "false");
+			uiSetAttr(btn, "aria-pressed", nextLiked ? "true" : "false");
 			const countEl = btn.querySelector(".op-forum-action-count");
 			if (countEl) {
-				countEl.setText(String(nextCount));
+				uiSetText(countEl, String(nextCount));
 			}
 			setTooltip(btn, nextLiked ? "取消点赞" : "点赞");
 		} catch (error) {
@@ -956,31 +1125,20 @@ export class ForumView extends ItemView {
 			return;
 		}
 		host.empty();
-		const composer = host.createDiv({ cls: "op-forum-composer" });
-		const head = composer.createDiv({
-			cls: "op-forum-composer-head",
-		});
-		head.createSpan({ text: "回复 " });
-		head.createEl("b", { text: post.username || "匿名" });
-		const textarea = composer.createEl("textarea", {
-			cls: "op-forum-composer-input",
-		});
+		const composer = uiDiv(host, "op-forum-composer");
+		const head = uiDiv(composer, "op-forum-composer-head");
+		uiSpan(head, { text: "回复 " });
+		uiEl(head, "b", { text: post.username || "匿名" });
+		const textarea = uiEl(composer, "textarea", "op-forum-composer-input");
 		textarea.placeholder = "写下你的回复…";
 		textarea.rows = 3;
-		const errorEl = composer.createDiv({
-			cls: "op-forum-composer-error",
-		});
+		const errorEl = uiDiv(composer, "op-forum-composer-error");
 		errorEl.hidden = true;
-		const actions = composer.createDiv({
-			cls: "op-forum-composer-actions",
-		});
-		const cancel = actions.createEl("button", { text: "取消" });
-		cancel.addEventListener("click", () => composer.remove());
-		const send = actions.createEl("button", {
-			text: "发送",
-			cls: "mod-cta",
-		});
-		send.addEventListener("click", () => {
+		const actions = uiDiv(composer, "op-forum-composer-actions");
+		const cancel = uiEl(actions, "button", { text: "取消" });
+		uiOnClick(cancel, () => composer.remove());
+		const send = uiButton(actions, "mod-cta", "发送");
+		uiOnClick(send, () => {
 			void this._sendReply(post, composer, textarea, send, errorEl);
 		});
 		textarea.focus();
@@ -1003,7 +1161,7 @@ export class ForumView extends ItemView {
 			return;
 		}
 		send.disabled = true;
-		send.setText("发送中…");
+		uiSetText(send, "发送中…");
 		errorEl.hidden = true;
 		try {
 			const response = await this._write<ForumPost>(
@@ -1037,12 +1195,12 @@ export class ForumView extends ItemView {
 			}
 			new Notice("回复已发送");
 		} catch (error) {
-			errorEl.setText(this._actionError(error));
+			uiSetText(errorEl, this._actionError(error));
 			errorEl.hidden = false;
 		} finally {
 			if (composer.isConnected) {
 				send.disabled = false;
-				send.setText("发送");
+				uiSetText(send, "发送");
 			}
 		}
 	}
@@ -1222,9 +1380,9 @@ export class ForumView extends ItemView {
 		} catch {
 			failed = true;
 			if (status) {
-				status.setText("加载更多失败，点击重试");
-				status.addClass("is-error");
-				status.addEventListener("click", () => {
+				uiSetText(status, "加载更多失败，点击重试");
+				uiAddClass(status, "is-error");
+				uiOnClick(status, () => {
 					status.remove();
 					void this._loadMoreTopic();
 				});
@@ -1332,7 +1490,7 @@ export class ForumView extends ItemView {
 			return;
 		}
 		body.empty();
-		body.createDiv({ cls: "op-forum-status", text });
+		uiDivText(body, "op-forum-status", text);
 	}
 
 	/** 列表页局部状态（加载中/错误）：有列表外壳时只占结果区，保留搜索行与
@@ -1344,7 +1502,7 @@ export class ForumView extends ItemView {
 			return;
 		}
 		results.empty();
-		results.createDiv({ cls: "op-forum-status", text });
+		uiDivText(results, "op-forum-status", text);
 	}
 
 	private _renderError(
@@ -1357,24 +1515,16 @@ export class ForumView extends ItemView {
 			return;
 		}
 		body.empty();
-		body.createDiv({
-			cls: "op-forum-status is-error",
-			text: message,
-		});
-		const actions = body.createDiv({
-			cls: "op-forum-error-actions",
-		});
-		const retryBtn = actions.createEl("button", {
-			text: "重试",
-			cls: "op-forum-retry",
-		});
-		retryBtn.addEventListener("click", retry);
-		const link = actions.createEl("a", {
+		uiDivText(body, "op-forum-status is-error", message);
+		const actions = uiDiv(body, "op-forum-error-actions");
+		const retryBtn = uiButton(actions, "op-forum-retry", "重试");
+		uiOnClick(retryBtn, retry);
+		const link = uiEl(actions, "a", {
 			cls: "op-forum-link",
 			text: "在浏览器打开",
 			href: FORUM_BASE,
 		});
-		link.addEventListener("click", (event) => {
+		uiOnClick(link, (event) => {
 			event.preventDefault();
 			openExternal(FORUM_BASE);
 		});

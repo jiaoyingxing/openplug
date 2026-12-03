@@ -15,6 +15,13 @@ import {
 	decorateSettingsRootRowIcons,
 } from "./settings-root-icons";
 import { openExternal } from "./util";
+import {
+	uiAddClass,
+	uiEl,
+	uiOnClick,
+	uiSpan,
+	uiSpanText,
+} from "./dom";
 
 /** 作者 GitHub 仓库（与 README / Release 地址一致）。 */
 const GITHUB_URL = "https://github.com/jiaoyingxing/openplug";
@@ -43,16 +50,11 @@ function configureAboutContactButton(
 	});
 	button.buttonEl.empty();
 	if (options.extraClassName) {
-		button.buttonEl.addClass(options.extraClassName);
+		uiAddClass(button.buttonEl, options.extraClassName);
 	}
-	const iconEl = button.buttonEl.createSpan({
-		cls: "op-settings-about-contact-button-icon",
-	});
+	const iconEl = uiSpan(button.buttonEl, "op-settings-about-contact-button-icon");
 	setIcon(iconEl, options.icon);
-	button.buttonEl.createSpan({
-		cls: "op-settings-about-contact-button-label",
-		text: options.label,
-	});
+	uiSpanText(button.buttonEl, "op-settings-about-contact-button-label", options.label);
 }
 
 /**
@@ -153,7 +155,7 @@ export class OpenplugSettingTab extends PluginSettingTab {
 	 */
 	getSettingDefinitions(): SettingDefinitionItem[] {
 		// 容器作用域类在此补挂（幂等）。
-		this.containerEl.addClass("op-settings-tab");
+		uiAddClass(this.containerEl, "op-settings-tab");
 		// 重新武装自动测速：最后一镜像行渲染时触发（见 _renderMirrorRow）。
 		this._probeStarted = false;
 		// 根级＝两组（2026-10-17 用户拍板修订）：「打开插件界面」单独一组，三个
@@ -316,11 +318,11 @@ export class OpenplugSettingTab extends PluginSettingTab {
 		setting
 			.setName("下载")
 			.setDesc("仅支持官方社区已上架的插件与主题。未上架的插件需用 ");
-		const brat = setting.descEl.createEl("a", {
+		const brat = uiEl(setting.descEl, "a", {
 			text: "BRAT",
 			href: BRAT_URL,
 		});
-		brat.addEventListener("click", (e) => {
+		uiOnClick(brat, (e) => {
 			e.preventDefault();
 			openExternal(BRAT_URL);
 		});

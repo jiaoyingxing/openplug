@@ -1,4 +1,5 @@
 import { setIcon } from "obsidian";
+import { uiSpan } from "./dom";
 
 /**
  * 设置页图标（2026-10-17 用户拍板，横向轮参照姊妹插件 EasySync / Resojot）。
@@ -72,7 +73,7 @@ export function decorateSettingsRootRowIcons(container: HTMLElement): void {
 		) {
 			continue;
 		}
-		const iconEl = row.createSpan({ cls: SETTINGS_ROOT_ROW_ICON_CLASS });
+		const iconEl = uiSpan(row, SETTINGS_ROOT_ROW_ICON_CLASS);
 		setIcon(iconEl, icon);
 		iconEl.setAttribute("aria-hidden", "true");
 		row.prepend(iconEl);

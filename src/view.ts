@@ -33,6 +33,19 @@ import {
 	resetUpdateCheckSourceProbe,
 	ThemeListItem,
 } from "./mirror";
+import {
+	uiAddClass,
+	uiButton,
+	uiDiv,
+	uiDivText,
+	uiEl,
+	uiOnClick,
+	uiRemoveClass,
+	uiSetAttr,
+	uiSetText,
+	uiSpanText,
+	uiToggleClass,
+} from "./dom";
 
 type SearchKind = "plugin" | "theme";
 
@@ -42,6 +55,10 @@ const SEARCH_DEBOUNCE_MS = 250;
 /** 成功状态行各自消失前的停留时间：完成一条即开始计时，不等待整批结束
  * （2026-11-11 用户要求 2 秒）。 */
 const BANNER_SUCCESS_TTL_MS = 2000;
+
+/** 失败状态行的停留时间：留出阅读失败原因的时间后自动消解，避免无人操作时
+ * 一直挂在顶部（2026-12-03 用户定 5 秒）。 */
+const BANNER_ERROR_TTL_MS = 5000;
 
 /** 更新列表每页条数：行含名称 + 作者 + 版本，单页 5 条保持板块紧凑
  * （2026-10-25 用户要求复用商店翻页结构，单页 5-6 条）。 */
@@ -121,7 +138,8 @@ interface AuthorPick {
 }
 
 /** 主页「作者精选」常驻推荐（2026-10-25 用户给定文稿，文案不改写；
- * 2026-11-20 追加 Storage Cleanup，介绍取自其 README 首段）。
+ * 2026-11-20 追加 Storage Cleanup，介绍取自其 README 首段；
+ * 2026-12-03 移除 YOLO，其已从官方清单下架）。
  * 已安装的条目由 renderAuthorPicks 过滤，不在版面出现。 */
 const AUTHOR_PICKS: ReadonlyArray<AuthorPick> = [
 	{
@@ -138,11 +156,6 @@ const AUTHOR_PICKS: ReadonlyArray<AuthorPick> = [
 		id: "resojot",
 		name: "Resojot",
 		desc: "在 Obsidian 里轻松完成录音、转写和整理，让语音内容更快变成可查、可用的笔记。会议、课堂、奇思妙想，一键录好，随时翻找。",
-	},
-	{
-		id: "yolo",
-		name: "YOLO",
-		desc: "完整的 Agent 体验。不止回答问题。YOLO 能理解并操作你的笔记仓库，调用工具与 MCP，并通过 Skills 按你的方式完成任务。桌面端还能一键切到你已登录的受支持 CLI Agent（Codex/Claude Code），让它直接在仓库里工作。",
 	},
 	{
 		id: "storage-cleanup",
@@ -334,10 +347,10 @@ export class OpenplugPickerView extends ItemView {
 			return;
 		}
 		this.contentEl.empty();
-		this._rootEl = this.contentEl.createDiv({ cls: "op-root" });
-		const topbar = this._rootEl.createDiv({ cls: "op-topbar" });
-		const topRow = topbar.createDiv({ cls: "op-top-row" });
-		const searchWrap = topRow.createDiv({ cls: "op-search-wrap" });
+		this._rootEl = uiDiv(this.contentEl, "op-root");
+		const topbar = uiDiv(this._rootEl, "op-topbar");
+		const topRow = uiDiv(topbar, "op-top-row");
+		const searchWrap = uiDiv(topRow, "op-search-wrap");
 		const search = new SearchComponent(searchWrap);
 		search.setPlaceholder("搜索插件名 / 主题名 / 作者…");
 		search.inputEl.setAttribute("aria-label", "搜索插件名、主题名或作者");
@@ -352,13 +365,11 @@ export class OpenplugPickerView extends ItemView {
 				void this._onSearchInput();
 			}, SEARCH_DEBOUNCE_MS);
 		});
-		this._storeAddHost = topRow.createDiv();
+		this._storeAddHost = uiDiv(topRow);
 		// 直搜与分类筛选互斥：同一个右侧槽位，搜索时有字就换成排序单选
 		// （2026-10-25 用户定；选项与分类筛选的排序同一组）。
-		this._searchSortHost = topRow.createDiv({
-			cls: "op-search-sort is-hidden",
-		});
-		const sortEl = this._searchSortHost.createEl("select", {
+		this._searchSortHost = uiDiv(topRow, "op-search-sort is-hidden");
+		const sortEl = uiEl(this._searchSortHost, "select", {
 			cls: "dropdown",
 			attr: { "aria-label": "排序" },
 		});
@@ -367,15 +378,15 @@ export class OpenplugPickerView extends ItemView {
 			["updated", "最近更新"],
 			["name", "名称"],
 		] as const) {
-			sortEl.createEl("option", { value, text: label });
+			uiEl(sortEl, "option", { value, text: label });
 		}
 		sortEl.value = this._searchSort;
 		sortEl.addEventListener("change", () => {
 			this._searchSort = sortEl.value as SearchSort;
 			void this._onSearchInput();
 		});
-		this._bannerEl = topbar.createDiv({ cls: "op-banner is-hidden" });
-		this._bodyEl = this._rootEl.createDiv({ cls: "op-body" });
+		this._bannerEl = uiDiv(topbar, "op-banner is-hidden");
+		this._bodyEl = uiDiv(this._rootEl, "op-body");
 	}
 
 	private _bannerLine(): BannerLine {
@@ -385,18 +396,18 @@ export class OpenplugPickerView extends ItemView {
 		}
 		// 新开操作：清掉已完结历史行（进行中的并发行原样保留）
 		this._bannerSweepFinished();
-		const line = el.createDiv({ cls: "op-banner-line is-loading" });
+		const line = uiDiv(el, "op-banner-line is-loading");
 		el.classList.remove("is-hidden");
 		let closed = false;
-		let successTimer: number | null = null;
+		let dismissTimer: number | null = null;
 		const closeLine = (): void => {
 			if (closed) {
 				return;
 			}
 			closed = true;
-			if (successTimer !== null) {
-				window.clearTimeout(successTimer);
-				successTimer = null;
+			if (dismissTimer !== null) {
+				window.clearTimeout(dismissTimer);
+				dismissTimer = null;
 			}
 			line.remove();
 			this._recomputeBanner();
@@ -407,17 +418,22 @@ export class OpenplugPickerView extends ItemView {
 				if (closed) {
 					return;
 				}
-				line.setText(text);
-				// is-success / is-error 只作状态语义（计时消解与保留逻辑用），
-				// 无对应样式；is-loading 有浅色底与动效样式。
+				uiSetText(line, text);
+				// is-success / is-error 只作状态语义（计时消解用），无对应样式；
+				// is-loading 有浅色底与动效样式。
 				line.classList.toggle("is-loading", state === "is-loading");
-				// 成功行各自计时：完成一条就独立消失，不等待整批结束；失败行
-				// 保留，供用户回看原因。
-				if (state === "is-success" && successTimer === null) {
-					successTimer = window.setTimeout(() => {
-						successTimer = null;
-						closeLine();
-					}, BANNER_SUCCESS_TTL_MS);
+				// 完结行各自计时：成功 2 秒、失败 5 秒，到点独立消失，不等待
+				// 整批结束；加载中的行不设计时，由任务结束时的后续 update 决定。
+				if (state !== "is-loading" && dismissTimer === null) {
+					dismissTimer = window.setTimeout(
+						() => {
+							dismissTimer = null;
+							closeLine();
+						},
+						state === "is-success"
+							? BANNER_SUCCESS_TTL_MS
+							: BANNER_ERROR_TTL_MS,
+					);
 				}
 				this._recomputeBanner();
 			},
@@ -477,7 +493,7 @@ export class OpenplugPickerView extends ItemView {
 	}
 
 	/** 操作结束归还通道；最后一个引用离开即注销。状态行不在此关闭：
-	 * 成功行按 TTL 自行消解，失败行保留供回看。 */
+	 * 成功行与失败行都按 TTL 自行消解。 */
 	private _releasePluginTask(id: string, task: PluginInstallTask): void {
 		task.users -= 1;
 		if (task.users > 0) {
@@ -538,17 +554,18 @@ export class OpenplugPickerView extends ItemView {
 
 	private _renderEmptyState(container: HTMLElement): void {
 		container.empty();
+		// 切回主页视作上下文切换：清掉已完结的状态行（进行中的保留），
+		// 失败提示不跨页常驻（2026-12-03 用户要求）。
+		this._bannerSweepFinished();
 		// 首页每次重建都是一轮新的已装判定：让「更新」与「作者精选」共用
 		// 本轮的一次枚举，但不跨轮沿用（插件可能在别处被装/删）。
 		this._invalidateInstalledCache();
-		const wrap = container.createDiv({ cls: "op-empty" });
+		const wrap = uiDiv(container, "op-empty");
 		const store = this._ensureStoreSection();
 		if (this._storeAddHost) {
 			store.mountAddButton(this._storeAddHost);
 		}
-		const storeResultsEl = wrap.createDiv({
-			cls: "op-store-anchor",
-		});
+		const storeResultsEl = uiDiv(wrap, "op-store-anchor");
 		store.mountResults(storeResultsEl);
 		// 顶部社区卡：官方社区与中文论坛合成一张卡，外层标题与描述句取消
 		// （2026-11-21 用户定稿）。首次使用在「官方社区」行内嵌三步引导
@@ -557,8 +574,8 @@ export class OpenplugPickerView extends ItemView {
 		this._renderCommunityCard(wrap);
 		// 底部「插件更新」：标题在壳外（设置页观感），卡内只放检查状态与行。
 		// 打开即自动检查（TTL 缓存兜底，决策见 DECISIONS「更新检测」）。
-		wrap.createDiv({ cls: "op-heading", text: "插件更新" });
-		const updatesEl = wrap.createDiv({ cls: "op-updates" });
+		uiDivText(wrap, "op-heading", "插件更新");
+		const updatesEl = uiDiv(wrap, "op-updates");
 		void this._checkAndRenderUpdates(updatesEl);
 		// 「作者精选」放在「插件更新」之后：常驻推荐，已安装的条目不出现
 		// （全部已安装则标题与卡一起不出现）；已安装判定完成后才落笔。
@@ -572,29 +589,26 @@ export class OpenplugPickerView extends ItemView {
 	 * 记忆；引导态入口是第一步内链接，不放「查看」按钮，三句沿用
 	 * 2026-08-30 定稿原文。 */
 	private _renderCommunityCard(wrap: HTMLElement): void {
-		const card = wrap.createDiv({ cls: "op-setting-items" });
+		const card = uiDiv(wrap, "op-setting-items");
 		const fillRow = (
 			row: HTMLElement,
 			name: string,
 			label: string,
 			open: () => void,
 		): void => {
-			const info = row.createDiv({ cls: "op-update-info" });
-			info.createDiv({ cls: "op-update-name", text: name });
-			const btn = row.createEl("button", {
-				cls: "op-update-btn",
-				text: "查看",
-			});
+			const info = uiDiv(row, "op-update-info");
+			uiDivText(info, "op-update-name", name);
+			const btn = uiButton(row, "op-update-btn", "查看");
 			// label 显式传字面量而非模板拼接：verify:runtime 对定稿词逐字断言
 			btn.setAttribute("aria-label", label);
-			btn.addEventListener("click", open);
+			uiOnClick(btn, open);
 		};
 		const entryRow = (
 			name: string,
 			label: string,
 			open: () => void,
 		): void => {
-			fillRow(card.createDiv({ cls: "op-setting-row" }), name, label, open);
+			fillRow(uiDiv(card, "op-setting-row"), name, label, open);
 		};
 		let collapsed = false;
 		try {
@@ -611,20 +625,20 @@ export class OpenplugPickerView extends ItemView {
 			});
 			return;
 		}
-		const guide = card.createDiv({ cls: "op-community-guide" });
-		guide.createDiv({ cls: "op-update-name", text: "官方社区" });
-		const ol = guide.createEl("ol", { cls: "op-steps" });
+		const guide = uiDiv(card, "op-community-guide");
+		uiDivText(guide, "op-update-name", "官方社区");
+		const ol = uiEl(guide, "ol", "op-steps");
 		// 5 句压缩为 3 句编号（2026-08-30 用户要求）：1+2 融合浏览/筛选，
 		// 4 + 附注融合完成/搜索替代；官方社区链接、Add to Obsidian 语义
 		// 与核心流程不减。第一步单独构建以嵌入官方社区链接；后两步按
 		// 顺序追加。
-		const first = ol.createEl("li");
+		const first = uiEl(ol, "li");
 		first.append("打开 ");
-		const communityLink = first.createEl("a", {
+		const communityLink = uiEl(first, "a", {
 			text: "Obsidian 官方社区",
 			href: COMMUNITY_URL,
 		});
-		communityLink.addEventListener("click", (e) => {
+		uiOnClick(communityLink, (e) => {
 			e.preventDefault();
 			openExternal(COMMUNITY_URL);
 		});
@@ -633,15 +647,12 @@ export class OpenplugPickerView extends ItemView {
 			'进入插件/主题页面，点击“Add to Obsidian”',
 			"在浏览器中同意打开 Obsidian，回到本面板后点击安装按钮完成安装",
 		]) {
-			ol.createEl("li", { text: s });
+			uiEl(ol, "li", { text: s });
 		}
-		const row = guide.createDiv({ cls: "op-guide-dismiss-row" });
-		const btn = row.createEl("button", {
-			cls: "op-update-btn",
-			text: "明白",
-		});
+		const row = uiDiv(guide, "op-guide-dismiss-row");
+		const btn = uiButton(row, "op-update-btn", "明白");
 		btn.setAttribute("aria-label", "明白了，收起官方社区说明");
-		btn.addEventListener("click", () => {
+		uiOnClick(btn, () => {
 			try {
 				this.app.saveLocalStorage(COMMUNITY_GUIDE_KEY, true);
 			} catch {
@@ -650,8 +661,8 @@ export class OpenplugPickerView extends ItemView {
 			// 就地换成入口条目：清空引导内容、换条目类、补入口行（同卡同
 			// 位置，不整页重渲染）；中文论坛条目不受影响。
 			guide.empty();
-			guide.removeClass("op-community-guide");
-			guide.addClass("op-setting-row");
+			uiRemoveClass(guide, "op-community-guide");
+			uiAddClass(guide, "op-setting-row");
 			fillRow(guide, "官方社区", "查看官方社区", () => {
 				openExternal(COMMUNITY_URL);
 			});
@@ -815,6 +826,9 @@ export class OpenplugPickerView extends ItemView {
 		}
 		this._storeSection?.setSearchActive(true);
 		this._setSearchChrome(true);
+		// 进入搜索结果同样是上下文切换：已完结的状态行不带到新页面（失败
+		// 提示的自动消解之外再兜一层，避免停留在旧页面时一直可见）。
+		this._bannerSweepFinished();
 		if (!this._listCache || !this._themeListCache) {
 			body.empty();
 			// 列表加载的临时文本并入顶部状态行（2026-08-30 用户要求
@@ -883,44 +897,32 @@ export class OpenplugPickerView extends ItemView {
 		const results = this._orderSearchResults(relevant, cachedMetas);
 		body.empty();
 		if (results.length === 0) {
-			body.createEl("p", { text: "未找到匹配的插件或主题。", cls: "op-muted" });
+			uiEl(body, "p", { text: "未找到匹配的插件或主题。", cls: "op-muted" });
 			return;
 		}
 		const rows: SearchRow[] = [];
 		for (const r of results.slice(0, 50)) {
-			const row = body.createDiv({ cls: "op-result" });
-			const titleRow = row.createDiv({ cls: "op-result-head" });
-			titleRow.createDiv({ text: r.name, cls: "op-result-name" });
-			titleRow.createDiv({
-				text: r.kind === "theme" ? "主题" : "插件",
-				cls: "op-result-tag",
-			});
+			const row = uiDiv(body, "op-result");
+			const titleRow = uiDiv(row, "op-result-head");
+			uiDivText(titleRow, "op-result-name", r.name);
+			uiDivText(titleRow, "op-result-tag", r.kind === "theme" ? "主题" : "插件");
 			if (r.kind === "plugin") {
 				// 与商店行同构：作者/下载量/上次更新一行，简介与译文各自成行；
 				// 元数据异步回填，接口不可用时保持仅作者（与旧行为一致）。
-				const metaLine = row.createDiv({
-					text: r.author,
-					cls: "op-result-desc",
-				});
+				const metaLine = uiDivText(row, "op-result-desc", r.author);
 				rows.push({ result: r, el: row, metaEl: metaLine });
-				row.createDiv({ text: r.desc, cls: "op-result-desc" });
+				uiDivText(row, "op-result-desc", r.desc);
 			} else {
-				row.createDiv({
-					text: `${r.author} · ${r.desc}`,
-					cls: "op-result-desc",
-				});
+				uiDivText(row, "op-result-desc", `${r.author} · ${r.desc}`);
 				rows.push({ result: r, el: row, metaEl: null });
 			}
 			if (r.kind === "plugin") {
 				const preset = getPresetTranslation(r.id);
 				if (preset) {
-					row.createDiv({
-						cls: "op-result-trans op-desc-trans",
-						text: preset,
-					});
+					uiDivText(row, "op-result-trans op-desc-trans", preset);
 				}
 			}
-			row.addEventListener("click", () => {
+			uiOnClick(row, () => {
 				if (r.kind === "plugin") {
 					void this.loadFor(r.id);
 				} else {
@@ -935,8 +937,8 @@ export class OpenplugPickerView extends ItemView {
 
 	/** 直搜态顶部行：直搜与分类筛选互斥，同一个槽位在「分类筛选」与排序单选之间切换。 */
 	private _setSearchChrome(active: boolean): void {
-		this._storeAddHost?.toggleClass("is-hidden", active);
-		this._searchSortHost?.toggleClass("is-hidden", !active);
+		uiToggleClass(this._storeAddHost, "is-hidden", active);
+		uiToggleClass(this._searchSortHost, "is-hidden", !active);
 	}
 
 	/** 直搜排序：插件、主题分组内各自排，不互相穿插；热门/最近更新用官方元数据，
@@ -982,7 +984,7 @@ export class OpenplugPickerView extends ItemView {
 			if (meta.updated) {
 				parts.push(`上次更新 ${meta.updated}`);
 			}
-			row.metaEl.setText(parts.join(" · "));
+			uiSetText(row.metaEl, parts.join(" · "));
 		}
 		// 热门/最近更新：元数据到位后原位重排（名称排序在渲染时已排好，无需再动）。
 		const list = this._bodyEl;
@@ -1024,7 +1026,7 @@ export class OpenplugPickerView extends ItemView {
 			const { info, mirror } = await fetchPluginInfo(this._listCache, pluginId);
 			const card = this._renderInfoCard(root, info, mirror, meta);
 			line.close();
-			const actions = root.createDiv({ cls: "op-actions" });
+			const actions = uiDiv(root, "op-actions");
 			this._renderVersion(actions, info);
 			this._renderActions(actions, info);
 			if (!meta) {
@@ -1057,7 +1059,7 @@ export class OpenplugPickerView extends ItemView {
 			}
 			this._renderThemeInfoCard(root, entry);
 			line.close();
-			const actions = root.createDiv({ cls: "op-actions" });
+			const actions = uiDiv(root, "op-actions");
 			this._renderThemeActions(actions, entry);
 		} catch (e) {
 			line.update(`获取失败：${String(e)}`, "is-error");
@@ -1070,11 +1072,11 @@ export class OpenplugPickerView extends ItemView {
 		mirror: { label: string; prefix: string },
 		meta?: StoreDetailMeta,
 	): { metaGroup: HTMLElement; idLine: HTMLElement } {
-		const card = container.createDiv({ cls: "op-infocard" });
+		const card = uiDiv(container, "op-infocard");
 		this._addCloseButton(card);
-		const titleGroup = card.createDiv({ cls: "op-group" });
-		titleGroup.createEl("h3", { text: info.name, cls: "op-title" });
-		const metaGroup = card.createDiv({ cls: "op-group" });
+		const titleGroup = uiDiv(card, "op-group");
+		uiEl(titleGroup, "h3", { text: info.name, cls: "op-title" });
+		const metaGroup = uiDiv(card, "op-group");
 		if (info.installVersion) {
 			const { value: valueEl } = this._addMetaLine(
 				metaGroup,
@@ -1102,21 +1104,21 @@ export class OpenplugPickerView extends ItemView {
 			this._addMetaLine(metaGroup, "兼容", compat);
 		}
 		if (info.description) {
-			const descGroup = card.createDiv({ cls: "op-group" });
-			descGroup.createEl("p", { text: info.description, cls: "op-desc" });
+			const descGroup = uiDiv(card, "op-group");
+			uiEl(descGroup, "p", { text: info.description, cls: "op-desc" });
 			const preset = getPresetTranslation(info.id);
 			if (preset) {
-				descGroup.createEl("p", {
+				uiEl(descGroup, "p", {
 					cls: "op-desc-trans",
 					text: `译文：${preset}`,
 				});
 			} else {
-				const trans = descGroup.createEl("p", { cls: "op-desc-trans" });
+				const trans = uiEl(descGroup, "p", "op-desc-trans");
 				void this._translateDescription(info.description, trans);
 			}
 		}
-		const linksGroup = card.createDiv({ cls: "op-group" });
-		const links = linksGroup.createDiv({ cls: "op-links" });
+		const linksGroup = uiDiv(card, "op-group");
+		const links = uiDiv(linksGroup, "op-links");
 		this._addSourceLink(
 			links,
 			"来源镜像：",
@@ -1164,15 +1166,15 @@ export class OpenplugPickerView extends ItemView {
 	}
 
 	private _renderThemeInfoCard(container: HTMLElement, theme: ThemeListItem): void {
-		const card = container.createDiv({ cls: "op-infocard" });
+		const card = uiDiv(container, "op-infocard");
 		this._addCloseButton(card);
-		const titleGroup = card.createDiv({ cls: "op-group" });
-		titleGroup.createEl("h3", { text: theme.name, cls: "op-title" });
-		const metaGroup = card.createDiv({ cls: "op-group" });
+		const titleGroup = uiDiv(card, "op-group");
+		uiEl(titleGroup, "h3", { text: theme.name, cls: "op-title" });
+		const metaGroup = uiDiv(card, "op-group");
 		this._addMetaLine(metaGroup, "作者", theme.author);
 		this._addMetaLine(metaGroup, "类型", "主题");
-		const linksGroup = card.createDiv({ cls: "op-group" });
-		const links = linksGroup.createDiv({ cls: "op-links" });
+		const linksGroup = uiDiv(card, "op-group");
+		const links = uiDiv(linksGroup, "op-links");
 		this._addSourceLink(links, "源仓库：", theme.repo, `https://github.com/${theme.repo}`);
 	}
 
@@ -1183,17 +1185,18 @@ export class OpenplugPickerView extends ItemView {
 		value: string,
 		href: string,
 	): void {
-		const line = parent.createDiv({ cls: "op-source-line" });
-		line.createSpan({ cls: "op-source-label", text: label });
-		line.createEl("a", {
+		const line = uiDiv(parent, "op-source-line");
+		uiSpanText(line, "op-source-label", label);
+		const link = uiEl(line, "a", {
 			cls: "op-source",
 			text: value,
 			href,
-		}).setAttr("target", "_blank");
+		});
+		uiSetAttr(link, "target", "_blank");
 	}
 
 	private _addCloseButton(parent: HTMLElement): void {
-		const btn = parent.createEl("button", { cls: "op-close" });
+		const btn = uiEl(parent, "button", "op-close");
 		setIcon(btn, "x");
 		// 从搜索结果进的详情：X 回同一关键词的结果列表，输入与排序都保留
 		// （2026-12-02 用户要求）；搜索框为空（商店/主页进来的）仍回首页。
@@ -1202,7 +1205,7 @@ export class OpenplugPickerView extends ItemView {
 			"aria-label",
 			fromSearch ? "返回搜索结果" : "关闭并返回首页",
 		);
-		btn.addEventListener("click", () => {
+		uiOnClick(btn, () => {
 			// 只清完结行：进行中的下载/更新行保留在顶部，任务与可见进度
 			// 均不因返回中断
 			this._bannerSweepFinished();
@@ -1233,10 +1236,7 @@ export class OpenplugPickerView extends ItemView {
 		// （2026-08-31 用户要求：无内容时区块不得只剩空壳）。
 		this._updatesShell = null;
 		section.empty();
-		section.createDiv({
-			cls: "op-updates-status",
-			text: "正在检查插件更新…",
-		});
+		uiDivText(section, "op-updates-status", "正在检查插件更新…");
 		if (!this._listCache) {
 			await this._ensurePluginList();
 		}
@@ -1364,7 +1364,8 @@ export class OpenplugPickerView extends ItemView {
 		) {
 			return;
 		}
-		this._renderUpdatesResult(section, refreshed, failed);
+		// 已有结果时只换行区数据，保留当前页与卡片外壳；否则整卡落笔
+		this._renderUpdatesResult(section, refreshed, failed, initialRendered);
 	}
 
 	/** 结果集签名：后台刷新后只在内容变化时重绘，避免整卡无谓闪烁。 */
@@ -1505,11 +1506,14 @@ export class OpenplugPickerView extends ItemView {
 
 	/** 渲染检测结果：有更新 → 按页逐行（名称/作者/版本 + 更新按钮）；
 	 * 无更新 → 「目前没有需要更新的插件。」；单项失败 → 失败统计行。
-	 * 标题在壳外（renderEmptyState 创建，不在卡内）。 */
+	 * 标题在壳外（renderEmptyState 创建，不在卡内）。
+	 * `preservePage`：后台补查更新已有结果时只换数据、重绘行区，保留当前页
+	 * 与卡片外壳（不重建 section，避免整卡闪一下、页码跳回 1）。 */
 	private _renderUpdatesResult(
 		section: HTMLElement,
 		updates: PluginUpdateEntry[],
 		failedCount: number,
+		preservePage = false,
 	): void {
 		// 自身（OpenPlug）有新版本时置顶，其余保持检测顺序：比较只看是否
 		// 自身，sort 稳定，分页、逐条更新与重绘都沿用这一顺序。
@@ -1520,9 +1524,13 @@ export class OpenplugPickerView extends ItemView {
 					Number(a.id !== SELF_PLUGIN_ID) - Number(b.id !== SELF_PLUGIN_ID),
 			);
 		this._updatesFailed = failedCount;
+		if (preservePage && this._updatesShell?.section === section) {
+			this._renderUpdatesPage();
+			return;
+		}
 		this._updatesPage = 1;
 		section.empty();
-		const list = section.createDiv();
+		const list = uiDiv(section);
 		const pager = createPager(
 			section,
 			() => this._changeUpdatesPage(-1),
@@ -1543,13 +1551,13 @@ export class OpenplugPickerView extends ItemView {
 		list.empty();
 		if (this._updatesData.length === 0) {
 			pager.hide();
-			list.createDiv({
-				cls: "op-updates-status",
-				text:
-					this._updatesFailed === 0
-						? "目前没有需要更新的插件。"
-						: `检查不完整：${this._updatesFailed} 个插件检查失败，已跳过。`,
-			});
+			uiDivText(
+				list,
+				"op-updates-status",
+				this._updatesFailed === 0
+					? "目前没有需要更新的插件。"
+					: `检查不完整：${this._updatesFailed} 个插件检查失败，已跳过。`,
+			);
 			return;
 		}
 		const pages = Math.max(
@@ -1562,19 +1570,16 @@ export class OpenplugPickerView extends ItemView {
 			this._renderUpdateRow(list, u);
 		}
 		if (this._updatesFailed > 0) {
-			list.createDiv({
-				cls: "op-updates-status",
-				text: `${this._updatesFailed} 个插件检查失败，已跳过。`,
-			});
+			uiDivText(list, "op-updates-status", `${this._updatesFailed} 个插件检查失败，已跳过。`);
 		}
 		pager.setPage(this._updatesPage, pages);
 	}
 
 	/** 单行：名称 / 作者 / 版本 + 行内更新按钮（复用详情页 meta 行）。 */
 	private _renderUpdateRow(list: HTMLElement, u: PluginUpdateEntry): void {
-		const row = list.createDiv({ cls: "op-update-row" });
-		const info = row.createDiv({ cls: "op-update-info" });
-		info.createDiv({ cls: "op-update-name", text: u.name });
+		const row = uiDiv(list, "op-update-row");
+		const info = uiDiv(row, "op-update-info");
+		uiDivText(info, "op-update-name", u.name);
 		// 复用详情页 addMetaLine（版本：（已安装：）+ 作者），与详情卡同构
 		// （样式行级覆盖见 .op-update-row .op-metaline）。
 		if (u.author) {
@@ -1585,14 +1590,14 @@ export class OpenplugPickerView extends ItemView {
 			"版本",
 			`${u.latestVersion}（已安装：${u.installedVersion}）`,
 		);
-		const btn = row.createEl("button", {
-			text: "更新",
-			cls: "op-update-btn",
-		});
+		const btn = uiButton(row, "op-update-btn", "更新");
+		btn.dataset.opPluginId = u.id;
 		btn.setAttribute("aria-label", `更新 ${u.name} 到 ${u.latestVersion}`);
-		btn.addEventListener("click", () => {
+		uiOnClick(btn, () => {
 			void this._installUpdate(btn, u);
 		});
+		// 翻页/重绘会新建按钮：同插件在途安装时恢复加载态
+		this._syncInstallButtons(u.id);
 	}
 
 	/** 翻页：只切本地结果集，不重新检查；滚回板块顶部（与商店翻页一致）。 */
@@ -1616,15 +1621,9 @@ export class OpenplugPickerView extends ItemView {
 			return;
 		}
 		section.empty();
-		section.createDiv({
-			cls: "op-updates-status",
-			text: "更新检查失败。",
-		});
-		const retry = section.createEl("button", {
-			text: "重试",
-			cls: "op-updates-retry",
-		});
-		retry.addEventListener("click", () => {
+		uiDivText(section, "op-updates-status", "更新检查失败。");
+		const retry = uiButton(section, "op-updates-retry", "重试");
+		uiOnClick(retry, () => {
 			void this._checkAndRenderUpdates(section);
 		});
 	}
@@ -1677,21 +1676,21 @@ export class OpenplugPickerView extends ItemView {
 		if (picks.length === 0) {
 			return;
 		}
-		const heading = host.createDiv({ cls: "op-heading", text: "作者精选" });
-		const section = host.createDiv({ cls: "op-updates" });
+		const heading = uiDivText(host, "op-heading", "作者精选");
+		const section = uiDiv(host, "op-updates");
 		for (const pick of picks) {
-			const row = section.createDiv({ cls: "op-update-row" });
-			const info = row.createDiv({ cls: "op-update-info" });
-			info.createDiv({ cls: "op-update-name", text: pick.name });
-			info.createDiv({ cls: "op-result-desc", text: pick.desc });
-			const btn = row.createEl("button", {
-				text: "安装",
-				cls: "op-pick-btn",
-			});
+			const row = uiDiv(section, "op-update-row");
+			const info = uiDiv(row, "op-update-info");
+			uiDivText(info, "op-update-name", pick.name);
+			uiDivText(info, "op-result-desc", pick.desc);
+			const btn = uiButton(row, "op-pick-btn", "安装");
+			btn.dataset.opPluginId = pick.id;
 			btn.setAttribute("aria-label", `安装 ${pick.name}`);
-			btn.addEventListener("click", () => {
+			uiOnClick(btn, () => {
 				void this._installPick(btn, pick, heading, section);
 			});
+			// 主页重建会新建按钮：同插件在途安装时恢复加载态
+			this._syncInstallButtons(pick.id);
 		}
 	}
 
@@ -1740,7 +1739,8 @@ export class OpenplugPickerView extends ItemView {
 		btn.disabled = true;
 		// 宿主按钮加载态（核心 `ButtonComponent.setLoading` 同款类）：下载期间
 		// 隐去按钮文字、换成旋转指示，列表里不再一直显示「安装/更新」。
-		btn.addClass("mod-loading");
+		uiAddClass(btn, "mod-loading");
+		btn.dataset.opPluginId = id;
 		const task = this._acquirePluginTask(id);
 		const line = task.line;
 		const progressText = (done: number): string =>
@@ -1753,6 +1753,7 @@ export class OpenplugPickerView extends ItemView {
 				? { promise: task.promise, joined: true }
 				: null;
 		let registered = false;
+		let failed = false;
 		if (!result && !hadActiveInstall) {
 			line.update(progressText(0), "is-loading");
 		}
@@ -1781,6 +1782,7 @@ export class OpenplugPickerView extends ItemView {
 			this._invalidateInstalledCache();
 			onSuccess?.();
 		} catch (e) {
+			failed = true;
 			// 并入在途任务时由原操作落错误态；仅当本轮真正发起/排了下载，
 			// 或原本没有其它任务时才写共享行，避免盖掉在途进度。
 			if (!result?.joined && (registered || !hadActiveInstall)) {
@@ -1790,8 +1792,33 @@ export class OpenplugPickerView extends ItemView {
 		} finally {
 			// 成功时详情卡按钮保持禁用（原行为），但加载指示必须收掉：
 			// 否则按钮会一直转圈，误示仍在下载。
-			btn.removeClass("mod-loading");
+			uiRemoveClass(btn, "mod-loading");
 			this._releasePluginTask(id, task);
+			// 翻页/重建后的按钮不在本轮 btn 引用里：按任务表统一收尾
+			this._syncInstallButtons(id, failed);
+		}
+	}
+
+	/** 同步同一插件在界面上的安装按钮：任务在途 → 加载态 + 禁用；
+	 * 任务结束 → 收掉加载态（失败时恢复可点）。翻页/主页重建只会替换
+	 * 按钮节点，不会取消在途任务，故重绘时按插件 id 重新套用状态。 */
+	private _syncInstallButtons(id: string, failed = false): void {
+		const task = this._pluginInstallTasks.get(id);
+		const active = !!task && task.users > 0;
+		for (const btn of Array.from(
+			this.containerEl.querySelectorAll<HTMLButtonElement>(
+				`button[data-op-plugin-id="${id}"]`,
+			),
+		)) {
+			if (active) {
+				btn.disabled = true;
+				uiAddClass(btn, "mod-loading");
+			} else {
+				uiRemoveClass(btn, "mod-loading");
+				if (failed) {
+					btn.disabled = false;
+				}
+			}
 		}
 	}
 
@@ -1801,17 +1828,14 @@ export class OpenplugPickerView extends ItemView {
 		value: string,
 		before?: HTMLElement,
 	): { line: HTMLElement; value: HTMLElement } {
-		const line = parent.createDiv({ cls: "op-metaline" });
+		const line = uiDiv(parent, "op-metaline");
 		if (before) {
 			parent.insertBefore(line, before);
 		}
-		line.createSpan({ cls: "op-metaline-label", text: label + "：" });
+		uiSpanText(line, "op-metaline-label", label + "：");
 		return {
 			line,
-			value: line.createSpan({
-				cls: "op-metaline-value",
-				text: value,
-			}),
+			value: uiSpanText(line, "op-metaline-value", value),
 		};
 	}
 
@@ -1832,7 +1856,7 @@ export class OpenplugPickerView extends ItemView {
 			);
 			const manifest = JSON.parse(raw) as { version?: string };
 			if (manifest?.version) {
-				valueEl.setText(`${version}（已安装：${manifest.version}）`);
+				uiSetText(valueEl, `${version}（已安装：${manifest.version}）`);
 			}
 		} catch {
 			// 未安装（读不到 manifest）或读取失败：保持仅显示最新版本
@@ -1852,7 +1876,7 @@ export class OpenplugPickerView extends ItemView {
 	private async _translateDescription(desc: string, el: HTMLElement): Promise<void> {
 		const zh = await translateTextCached(desc);
 		if (zh && zh.trim() && zh.trim() !== desc.trim()) {
-			el.setText(`译文：${zh.trim()}`);
+			uiSetText(el, `译文：${zh.trim()}`);
 		} else {
 			el.remove();
 		}
@@ -1861,9 +1885,9 @@ export class OpenplugPickerView extends ItemView {
 	/** 安装版本下拉：首项 = 本机可装版本（与卡片版本行同源）；其余只列
 	 * 更旧的 tag，避免「最新」被更高但当前宿主装不了的版本夹在中间。 */
 	private _renderVersion(parent: HTMLElement, info: PluginInfo): void {
-		parent.createDiv({ cls: "op-field-label", text: "安装版本" });
-		const select = parent.createEl("select", { cls: "op-select" });
-		select.createEl("option", {
+		uiDivText(parent, "op-field-label", "安装版本");
+		const select = uiEl(parent, "select", "op-select");
+		uiEl(select, "option", {
 			value: "",
 			text: `最新 ${info.installVersion}`,
 		});
@@ -1879,28 +1903,25 @@ export class OpenplugPickerView extends ItemView {
 					if (newer !== null && newer > 0) {
 						continue;
 					}
-					select.createEl("option", { value: tag, text: tag });
+					uiEl(select, "option", { value: tag, text: tag });
 				}
 			})
 			.catch(() => {});
 	}
 
 	private _renderActions(parent: HTMLElement, info: PluginInfo): void {
-		const btn = parent.createEl("button", {
-			text: "下载安装并启用",
-			cls: "mod-cta op-install-btn",
-		});
-		btn.addEventListener("click", () => {
+		const btn = uiButton(parent, "mod-cta op-install-btn", "下载安装并启用");
+		btn.dataset.opPluginId = info.id;
+		uiOnClick(btn, () => {
 			void this._doInstall(btn, info);
 		});
+		// 重开详情会新建按钮：同插件在途安装时恢复加载态
+		this._syncInstallButtons(info.id);
 	}
 
 	private _renderThemeActions(parent: HTMLElement, theme: ThemeListItem): void {
-		const btn = parent.createEl("button", {
-			text: "下载安装并启用主题",
-			cls: "mod-cta op-install-btn",
-		});
-		btn.addEventListener("click", () => {
+		const btn = uiButton(parent, "mod-cta op-install-btn", "下载安装并启用主题");
+		uiOnClick(btn, () => {
 			void this._doInstallTheme(btn, theme);
 		});
 	}
@@ -1926,7 +1947,7 @@ export class OpenplugPickerView extends ItemView {
 		theme: ThemeListItem,
 	): Promise<void> {
 		btn.disabled = true;
-		btn.addClass("mod-loading");
+		uiAddClass(btn, "mod-loading");
 		const line = this._bannerLine();
 		let done = 0;
 		const progress = (): void => {
@@ -1947,7 +1968,7 @@ export class OpenplugPickerView extends ItemView {
 			line.update(`安装失败：${String(e)}`, "is-error");
 			btn.disabled = false;
 		} finally {
-			btn.removeClass("mod-loading");
+			uiRemoveClass(btn, "mod-loading");
 		}
 	}
 }

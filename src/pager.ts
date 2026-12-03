@@ -1,3 +1,13 @@
+import {
+	uiAddClass,
+	uiButton,
+	uiDiv,
+	uiOnClick,
+	uiRemoveClass,
+	uiSetText,
+	uiSpan,
+} from "./dom";
+
 /**
  * 列表翻页条：上一页 / 第 X / Y 页 / 下一页。
  *
@@ -18,31 +28,25 @@ export function createPager(
 	onPrev: () => void,
 	onNext: () => void,
 ): PagerHandle {
-	const el = parent.createDiv({ cls: "op-pager is-hidden" });
-	const prev = el.createEl("button", {
-		cls: "op-pager-btn",
-		text: "上一页",
-	});
-	const info = el.createSpan();
-	const next = el.createEl("button", {
-		cls: "op-pager-btn",
-		text: "下一页",
-	});
-	prev.addEventListener("click", onPrev);
-	next.addEventListener("click", onNext);
+	const el = uiDiv(parent, "op-pager is-hidden");
+	const prev = uiButton(el, "op-pager-btn", "上一页");
+	const info = uiSpan(el);
+	const next = uiButton(el, "op-pager-btn", "下一页");
+	uiOnClick(prev, onPrev);
+	uiOnClick(next, onNext);
 	return {
 		setPage(page, pages) {
 			if (pages <= 1) {
-				el.addClass("is-hidden");
+				uiAddClass(el, "is-hidden");
 				return;
 			}
-			el.removeClass("is-hidden");
-			info.setText(`第 ${page} / ${pages} 页`);
+			uiRemoveClass(el, "is-hidden");
+			uiSetText(info, `第 ${page} / ${pages} 页`);
 			prev.disabled = page <= 1;
 			next.disabled = page >= pages;
 		},
 		hide() {
-			el.addClass("is-hidden");
+			uiAddClass(el, "is-hidden");
 		},
 	};
 }

@@ -5,8 +5,8 @@ import path from "node:path";
  * 生产构建期 CSS 类名缩写。
  *
  * 源码与 `styles.css` 保留可读的 `op-*` 类名；构建时把两侧同时替换成
- * `op-` + 2 位短码。CSS 与 JS 必须共用同一张表，否则选择器失配——两边都
- * 从这里取映射。
+ * `op-` + 短码（先 1 位 a–z，再 2 位）。CSS 与 JS 必须共用同一张表，否则
+ * 选择器失配——两边都从这里取映射。
  *
  * 类名来源：`styles.css` 选择器 ∪ TS 源码里以 `op-` 开头的类名串（`cls`
  * 值可能空格分隔多个类）。只改写完整 token（前后不是字母/数字/`_`/`-`），
@@ -21,11 +21,14 @@ const BOUNDARY = /[A-Za-z0-9_-]/;
  *  `@keyframes` 动画名，非 CSS 类）。构建断言用同一清单。 */
 export const KEPT_TOKENS = [...KEEP];
 
-function collectClassNames(srcDir, cssPath) {
-	const names = new Set();
+/** 统计每个类名的出现次数（CSS 选择器与 TS 字符串串两边都算），
+ *  用于把 1 位短码优先分给最常出现的类。 */
+function collectClassCounts(srcDir, cssPath) {
+	const counts = new Map();
+	const bump = (name) => counts.set(name, (counts.get(name) ?? 0) + 1);
 	const css = fs.readFileSync(cssPath, "utf8");
 	for (const match of css.matchAll(/\.(op-[a-z0-9-]+)/g)) {
-		names.add(match[1]);
+		bump(match[1]);
 	}
 	for (const file of fs.readdirSync(srcDir)) {
 		if (!file.endsWith(".ts")) {
@@ -35,30 +38,37 @@ function collectClassNames(srcDir, cssPath) {
 		for (const match of text.matchAll(/"(?:op-[a-z0-9-]+(?: op-[a-z0-9-]+)*)"/g)) {
 			for (const name of match[0].slice(1, -1).split(" ")) {
 				if (name.startsWith("op-")) {
-					names.add(name);
+					bump(name);
 				}
 			}
 		}
 	}
 	for (const name of KEEP) {
-		names.delete(name);
+		counts.delete(name);
 	}
-	return names;
+	return counts;
 }
 
-/** 稳定映射：按字典序分配短码，类名集合不变时产物可复现；短码撞原类名时跳过。 */
+/** 稳定映射：短码按出现次数降序分配（同频按类名字典序），类名集合与
+ *  频次不变时产物可复现；短码撞原类名时跳过。 */
 export function buildClassMap(srcDir = "src", cssPath = "styles.css") {
-	const names = [...collectClassNames(srcDir, cssPath)].sort();
+	const counts = collectClassCounts(srcDir, cssPath);
+	const names = [...counts.keys()].sort(
+		(a, b) => counts.get(b) - counts.get(a) || (a < b ? -1 : a > b ? 1 : 0),
+	);
 	const taken = new Set(names);
 	const map = new Map();
 	let code = 0;
 	for (const name of names) {
 		let alias;
 		do {
+			// 先 26 个 1 位短码（省 1 字节/次选择器与类名串），再退回 2 位。
 			alias =
-				"op-" +
-				String.fromCharCode(97 + Math.floor(code / 26)) +
-				String.fromCharCode(97 + (code % 26));
+				code < 26
+					? "op-" + String.fromCharCode(97 + code)
+					: "op-" +
+						String.fromCharCode(97 + Math.floor((code - 26) / 26)) +
+						String.fromCharCode(97 + ((code - 26) % 26));
 			code += 1;
 		} while (taken.has(alias));
 		taken.add(alias);
