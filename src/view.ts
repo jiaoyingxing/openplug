@@ -1195,11 +1195,12 @@ export class OpenplugPickerView extends ItemView {
 		this._addSourceLink(links, "GitHub 仓库：", theme.repo, `https://github.com/${theme.repo}`);
 	}
 
-	/** 官方插件市场详情链接：显示去掉协议的网址路径，与 GitHub 仓库的
-	 * `owner/repo` 同型；标签不链（2026-12-23 用户定）。 */
+	/** 官方插件市场详情链接：文字只显示站内路径（`plugins/…` 或
+	 * `themes/…`），不显示通用域名；href 仍是完整官方地址。标签不链
+	 * （2026-12-23 用户定）。 */
 	private _addCommunityLink(parent: HTMLElement, path: string): void {
 		const url = COMMUNITY_URL + path;
-		this._addSourceLink(parent, "插件市场：", url.slice("https://".length), url);
+		this._addSourceLink(parent, "插件市场：", path, url);
 	}
 
 	/** 来源行：标签不加超链，仅冒号后的值可点（用户要求 2026-08-30）。 */
