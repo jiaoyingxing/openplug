@@ -15,7 +15,7 @@ OpenPlug takes over the official “Add to Obsidian” redirects and completes s
 
 ## 1. Installation
 
-1. **Community directory (recommended)**: Obsidian → Settings → Third-party plugins → turn off Safe mode → Browse community plugins → search **OpenPlug** → Install and enable.
+1. **Install inside Obsidian (recommended)**: Obsidian → Settings → Third-party plugins → turn off Safe mode → Browse community plugins → search **OpenPlug** → Install and enable.
 2. **Manual installation**: download `main.js`, `manifest.json`, and `styles.css` from [GitHub Releases](https://github.com/jiaoyingxing/openplug/releases), place them in `.obsidian/plugins/openplug/` inside your vault (the same path under the app data folder on mobile), restart Obsidian, and enable the plugin in the community plugins list. The BRAT plugin can also track prerelease builds from `jiaoyingxing/openplug`.
 
 ## 2. How to use
@@ -27,7 +27,7 @@ Pick whichever is handy:
 - **Toolbar icon**: click the shopping-cart icon — it sits in the left ribbon on desktop and in the bottom toolbar on mobile.
 - **Command palette**: run “Open plugin / theme installer”.
 - **Settings page**: Obsidian → Settings → Third-party plugins → OpenPlug, then click **Open** under “Open plugin interface”.
-- **Community directory redirect (recommended)**: open a plugin or theme detail page on the [Obsidian Community Directory](https://community.obsidian.md/) and click **Add to Obsidian**; confirm the redirect in your browser and the installer opens automatically.
+- **Plugin marketplace redirect (recommended)**: open a plugin or theme detail page in the [Obsidian plugin marketplace](https://community.obsidian.md/) and click **Add to Obsidian**; confirm the redirect in your browser and the installer opens automatically.
 
 ### 2.2 Installing a plugin or theme
 
@@ -47,7 +47,7 @@ Click **View** on the home page's “Chinese forum” card to open the built-in 
 | --- | --- |
 | Protocol interception | Captures the official `Add to Obsidian` redirect (plugins and themes) and completes the install chain under restricted networks |
 | Official directory search | Searches the official plugin / theme list by name, author, or ID, with a Chinese UI |
-| Category filter | Browses official community categories with multi-select filters; shows download counts and last-update dates |
+| Category filter | Browses official plugin marketplace categories with multi-select filters; shows download counts and last-update dates |
 | Info card & translation | Shows version, author, ID, and compatibility; Top 500 plugins use external preset Chinese descriptions, with machine translation as a detail-page fallback for new plugins (falls back to the original text without blocking) |
 | Version selection | Lists published versions and installs the newest version compatible with your Obsidian by default; older versions can be picked |
 | Multi-mirror acceleration | Races multiple domestic GitHub mirror nodes with a 30s timeout and SHA-256 cross-verification, auto-switching when a node fails |
@@ -62,7 +62,7 @@ Click **View** on the home page's “Chinese forum” card to open the built-in 
 At runtime the plugin only makes the following HTTPS requests (all for **public** data, except the optional Chinese-forum sign-in and interactions):
 
 - Official lists: `community-plugins.json` and `community-css-themes.json` (search and redirect resolution).
-- Official community directory API (`community.obsidian.md`): category tags, download counts, and last-update dates. Category / sort / page parameters are sent; search results and detail pages also send the query term / plugin name to backfill official download counts and update dates (search matching stays local, but backfill requests carry the query term).
+- Official plugin marketplace API (`community.obsidian.md`): category tags, download counts, and last-update dates. Category / sort / page parameters are sent; search results and detail pages also send the query term / plugin name to backfill official download counts and update dates (search matching stays local, but backfill requests carry the query term).
 - Domestic GitHub acceleration mirrors (built-in and latency-verified): `gh-proxy.com`, `ghfast.top`, `gh.monlor.com`, `wget.la` — used to download lists, manifests, version compatibility maps (`versions.json`), and plugin files.
 - jsDelivr data API (`data.jsdelivr.com`): plugin version lists (version picker and update checks). When the API is unreachable, update checks read the manifest version through the mirrors above (degraded mode; a release that bumps only its tag but not its manifest may be missed).
 - GitHub tags API (`api.github.com`): one-shot fallback for the detail-page version picker only when the jsDelivr version list is unreachable; cached per plugin for 10 minutes.
@@ -78,7 +78,7 @@ No user data is collected. No telemetry, no ads; the plugin itself needs no acco
 
 - OpenPlug is not an official Obsidian feature — it is a helper for the installation channel only. Plugin / theme content is provided by their respective authors; verify source and permissions yourself.
 - Content on the Chinese forum is posted by its users, who are responsible for their own posts; it is unrelated to the Obsidian team or to this plugin. Verify content and external links yourself when browsing or interacting.
-- Only plugins and themes **already listed in the official community directory** are supported (plugins not in the official list can be installed via [BRAT](https://github.com/TfTHacker/obsidian42-brat)).
+- Only plugins and themes **already listed in the official plugin marketplace** are supported (plugins not in the official list can be installed via [BRAT](https://github.com/TfTHacker/obsidian42-brat)).
 - Mirror nodes are free public services; availability and speed fluctuate with network conditions. If all nodes fail, re-run the latency test in settings and retry.
 - Licensing: this plugin is open source under the [MIT License](./LICENSE). Third-party plugins / themes you install follow their own licenses.
 

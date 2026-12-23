@@ -213,7 +213,7 @@ export class OpenplugSettingTab extends PluginSettingTab {
 							},
 							{
 								name: "下载",
-								desc: "仅支持官方社区已上架的插件与主题。未上架的插件需用 BRAT 下载。（我做了汉化，已被作者合并）",
+								desc: "仅支持官方插件市场已上架的插件与主题。未上架的插件需用 BRAT 下载。（我做了汉化，已被作者合并）",
 								render: (setting) => this._renderDownloadRow(setting),
 							},
 							{
@@ -311,13 +311,13 @@ export class OpenplugSettingTab extends PluginSettingTab {
 	/**
 	 * 「下载」行：desc 内嵌 BRAT 深度链接，点击经 openExternal 交宿主协议
 	 * 处理（webviewer 开启时 window.open 被拦入应用内浏览器，处理不了
-	 * obsidian://，见 DECISIONS「外链打开策略」）；与主页空态官方社区链接
+	 * obsidian://，见 DECISIONS「外链打开策略」）；与主页空态插件市场链接
 	 * 同款写法。声明式定义里的 desc 为同文纯文本，供设置搜索索引。
 	 */
 	private _renderDownloadRow(setting: Setting): void {
 		setting
 			.setName("下载")
-			.setDesc("仅支持官方社区已上架的插件与主题。未上架的插件需用 ");
+			.setDesc("仅支持官方插件市场已上架的插件与主题。未上架的插件需用 ");
 		const brat = uiEl(setting.descEl, "a", {
 			text: "BRAT",
 			href: BRAT_URL,

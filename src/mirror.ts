@@ -164,25 +164,22 @@ export const INSTALL_THEME_BEATS = 2;
 function fetchInfoFrom(
 	mirror: Mirror,
 	entry: PluginListItem,
-): Promise<{ info: PluginInfoBase; mirror: Mirror }> {
+): Promise<PluginInfoBase> {
 	return (async () => {
 		const man = await withTimeout(
 			fetchManifest(entry.repo, mirror.prefix, entry.id),
 			REQUEST_TIMEOUT_MS,
 		);
 		return {
-			mirror,
-			info: {
-				id: entry.id,
-				repo: entry.repo,
-				version: man.version,
-				name: man.name,
-				author: entry.author,
-				description: man.description,
-				minAppVersion: man.minAppVersion,
-				isDesktopOnly: man.isDesktopOnly,
-				rawManifest: man.rawManifest,
-			},
+			id: entry.id,
+			repo: entry.repo,
+			version: man.version,
+			name: man.name,
+			author: entry.author,
+			description: man.description,
+			minAppVersion: man.minAppVersion,
+			isDesktopOnly: man.isDesktopOnly,
+			rawManifest: man.rawManifest,
 		};
 	})();
 }
@@ -375,7 +372,7 @@ async function loadVersionRequirements(
 export async function fetchPluginInfo(
 	list: PluginListItem[],
 	pluginId: string,
-): Promise<{ info: PluginInfo; mirror: Mirror }> {
+): Promise<PluginInfo> {
 	const entry = list.find((e) => e.id === pluginId);
 	if (!entry) {
 		throw new NotFoundError(pluginId);
@@ -391,18 +388,15 @@ export async function fetchPluginInfo(
 	// 可装版本与宿主门槛」：按需拉表 + 404 视为空表并短缓存）。
 	const requirements = await loadVersionRequirements(entry.repo);
 	const installable = resolveInstallableVersion(
-		result.info.version,
-		result.info.minAppVersion,
+		result.version,
+		result.minAppVersion,
 		requirements,
 		apiVersion,
 	);
 	return {
-		info: {
-			...result.info,
-			installVersion: installable.version,
-			installMinAppVersion: installable.minAppVersion,
-		},
-		mirror: result.mirror,
+		...result,
+		installVersion: installable.version,
+		installMinAppVersion: installable.minAppVersion,
 	};
 }
 

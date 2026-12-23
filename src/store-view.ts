@@ -38,7 +38,7 @@ import {
 } from "./dom";
 
 /** 商店数据不可用的统一错误文案（开关关闭与请求失败共用一处）。 */
-const STORE_UNAVAILABLE_MESSAGE = "商店数据暂时不可用，请稍后重试。";
+const STORE_UNAVAILABLE_MESSAGE = "插件市场数据暂时不可用，请稍后重试。";
 
 /**
  * 分类筛选：添加按钮常驻顶部搜索行右侧；chips + 排序在下一行；

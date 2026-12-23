@@ -68,8 +68,30 @@ const UPDATES_PAGE_SIZE = 5;
  * （2026-10-25 用户要求）。 */
 const SELF_PLUGIN_ID = "openplug";
 
-/** 官方社区官网（主页社区卡三步引导第一步链接与收合后的「查看」共用）。 */
+/** 官方插件市场（主页「插件市场」入口与详情卡链接共用）。 */
 const COMMUNITY_URL = "https://community.obsidian.md/";
+
+/** 官方主题详情地址的 slug 由官网按主题名生成：小写、去撇号与非 ASCII
+ * 字符、空格转连字符。下面三个名字的 slug 在官网被人为定过，无法按名称
+ * 推出；2026-12-23 全量对照 1,149 个主题后补例外。 */
+const THEME_SLUG_OVERRIDES = new Map<string, string>([
+	["GitHub Flavored Markdown", "github-flavored-markdown-theme"],
+	["Animal Island Cozy", "animal-island-notes"],
+	["NuxPrism Midnight", "midnight-prism"],
+]);
+
+function themeCommunitySlug(name: string): string {
+	return (
+		THEME_SLUG_OVERRIDES.get(name)
+		?? name
+			.toLowerCase()
+			.replace(/['’]/g, "")
+			.replace(/[^a-z0-9\s-]/g, "")
+			.trim()
+			.replace(/\s+/g, "-")
+			.replace(/-+/g, "-")
+	);
+}
 
 /** 社区卡引导收合标记：三步引导点过「明白」后按库记住，重开安装器仍是
  * 双行入口形态（2026-11-21 社区卡合并后沿用原键）。 */
@@ -567,8 +589,8 @@ export class OpenplugPickerView extends ItemView {
 		}
 		const storeResultsEl = uiDiv(wrap, "op-store-anchor");
 		store.mountResults(storeResultsEl);
-		// 顶部社区卡：官方社区与中文论坛合成一张卡，外层标题与描述句取消
-		// （2026-11-21 用户定稿）。首次使用在「官方社区」行内嵌三步引导
+		// 顶部社区卡：插件市场与中文论坛合成一张卡，外层标题与描述句取消
+		// （2026-11-21 用户定稿）。首次使用在「插件市场」行内嵌三步引导
 		// （2026-08-30 三句定稿原文不动），点「明白」就地收合为双行入口
 		// 并按库记忆；收合态每行只有行名 +「查看」。
 		this._renderCommunityCard(wrap);
@@ -582,10 +604,10 @@ export class OpenplugPickerView extends ItemView {
 		void this._renderAuthorPicks(wrap);
 	}
 
-	/** 主页社区组卡：官方社区与中文论坛两条目共居一张组卡，对齐宿主
+	/** 主页社区组卡：插件市场与中文论坛两条目共居一张组卡，对齐宿主
 	 * setting-group 形态（组卡无内距，条目自带 20px 内距，条目间分隔线
 	 * 两端内缩；2026-11-21 用户对照官方设置截图两轮确认）。首次使用
-	 * 「官方社区」条目内嵌三步引导 +「明白」，点后就地换成入口行并按库
+	 * 「插件市场」条目内嵌三步引导 +「明白」，点后就地换成入口行并按库
 	 * 记忆；引导态入口是第一步内链接，不放「查看」按钮，三句沿用
 	 * 2026-08-30 定稿原文。 */
 	private _renderCommunityCard(wrap: HTMLElement): void {
@@ -617,7 +639,7 @@ export class OpenplugPickerView extends ItemView {
 			// 读取失败按未收合处理
 		}
 		if (collapsed) {
-			entryRow("官方社区", "查看官方社区", () => {
+			entryRow("插件市场", "查看插件市场", () => {
 				openExternal(COMMUNITY_URL);
 			});
 			entryRow("中文论坛", "查看中文论坛", () => {
@@ -626,16 +648,16 @@ export class OpenplugPickerView extends ItemView {
 			return;
 		}
 		const guide = uiDiv(card, "op-community-guide");
-		uiDivText(guide, "op-update-name", "官方社区");
+		uiDivText(guide, "op-update-name", "插件市场");
 		const ol = uiEl(guide, "ol", "op-steps");
 		// 5 句压缩为 3 句编号（2026-08-30 用户要求）：1+2 融合浏览/筛选，
-		// 4 + 附注融合完成/搜索替代；官方社区链接、Add to Obsidian 语义
-		// 与核心流程不减。第一步单独构建以嵌入官方社区链接；后两步按
+		// 4 + 附注融合完成/搜索替代；插件市场链接、Add to Obsidian 语义
+		// 与核心流程不减。第一步单独构建以嵌入插件市场链接；后两步按
 		// 顺序追加。
 		const first = uiEl(ol, "li");
 		first.append("打开 ");
 		const communityLink = uiEl(first, "a", {
-			text: "Obsidian 官方社区",
+			text: "插件市场",
 			href: COMMUNITY_URL,
 		});
 		uiOnClick(communityLink, (e) => {
@@ -651,7 +673,7 @@ export class OpenplugPickerView extends ItemView {
 		}
 		const row = uiDiv(guide, "op-guide-dismiss-row");
 		const btn = uiButton(row, "op-update-btn", "明白");
-		btn.setAttribute("aria-label", "明白了，收起官方社区说明");
+		btn.setAttribute("aria-label", "明白了，收起插件市场说明");
 		uiOnClick(btn, () => {
 			try {
 				this.app.saveLocalStorage(COMMUNITY_GUIDE_KEY, true);
@@ -663,7 +685,7 @@ export class OpenplugPickerView extends ItemView {
 			guide.empty();
 			uiRemoveClass(guide, "op-community-guide");
 			uiAddClass(guide, "op-setting-row");
-			fillRow(guide, "官方社区", "查看官方社区", () => {
+			fillRow(guide, "插件市场", "查看插件市场", () => {
 				openExternal(COMMUNITY_URL);
 			});
 		});
@@ -1023,8 +1045,8 @@ export class OpenplugPickerView extends ItemView {
 			if (!this._listCache) {
 				throw new Error("官方插件清单加载失败");
 			}
-			const { info, mirror } = await fetchPluginInfo(this._listCache, pluginId);
-			const card = this._renderInfoCard(root, info, mirror, meta);
+			const info = await fetchPluginInfo(this._listCache, pluginId);
+			const card = this._renderInfoCard(root, info, meta);
 			line.close();
 			const actions = uiDiv(root, "op-actions");
 			this._renderVersion(actions, info);
@@ -1069,7 +1091,6 @@ export class OpenplugPickerView extends ItemView {
 	private _renderInfoCard(
 		container: HTMLElement,
 		info: PluginInfo,
-		mirror: { label: string; prefix: string },
 		meta?: StoreDetailMeta,
 	): { metaGroup: HTMLElement; idLine: HTMLElement } {
 		const card = uiDiv(container, "op-infocard");
@@ -1119,13 +1140,8 @@ export class OpenplugPickerView extends ItemView {
 		}
 		const linksGroup = uiDiv(card, "op-group");
 		const links = uiDiv(linksGroup, "op-links");
-		this._addSourceLink(
-			links,
-			"来源镜像：",
-			mirror.label,
-			`${mirror.prefix}https://github.com/${info.repo}/releases`,
-		);
-		this._addSourceLink(links, "源仓库：", info.repo, `https://github.com/${info.repo}`);
+		this._addCommunityLink(links, `plugins/${encodeURIComponent(info.id)}`);
+		this._addSourceLink(links, "GitHub 仓库：", info.repo, `https://github.com/${info.repo}`);
 		return { metaGroup, idLine };
 	}
 
@@ -1175,7 +1191,15 @@ export class OpenplugPickerView extends ItemView {
 		this._addMetaLine(metaGroup, "类型", "主题");
 		const linksGroup = uiDiv(card, "op-group");
 		const links = uiDiv(linksGroup, "op-links");
-		this._addSourceLink(links, "源仓库：", theme.repo, `https://github.com/${theme.repo}`);
+		this._addCommunityLink(links, `themes/${themeCommunitySlug(theme.name)}`);
+		this._addSourceLink(links, "GitHub 仓库：", theme.repo, `https://github.com/${theme.repo}`);
+	}
+
+	/** 官方插件市场详情链接：显示去掉协议的网址路径，与 GitHub 仓库的
+	 * `owner/repo` 同型；标签不链（2026-12-23 用户定）。 */
+	private _addCommunityLink(parent: HTMLElement, path: string): void {
+		const url = COMMUNITY_URL + path;
+		this._addSourceLink(parent, "插件市场：", url.slice("https://".length), url);
 	}
 
 	/** 来源行：标签不加超链，仅冒号后的值可点（用户要求 2026-08-30）。 */
@@ -1504,6 +1528,37 @@ export class OpenplugPickerView extends ItemView {
 		return result;
 	}
 
+	/**
+	 * 本库当前已启用的插件 id 快照（宿主内存态，非公开 d.ts；现有安装主链
+	 * 的启用判定同源）。只对被算进更新的插件查 `.has`；名单读不到或读取出错
+	 * 返回 null → 排序静默退回原顺序。名单可读但不在其中视为未启用。
+	 */
+	private _enabledPluginIds(
+		updates: PluginUpdateEntry[],
+	): Set<string> | null {
+		try {
+			const enabled = (
+				this.app as unknown as {
+					plugins?: {
+						enabledPlugins?: { has?: (id: string) => boolean };
+					};
+				}
+			).plugins?.enabledPlugins;
+			if (!enabled || typeof enabled.has !== "function") {
+				return null;
+			}
+			const ids = new Set<string>();
+			for (const update of updates) {
+				if (enabled.has(update.id)) {
+					ids.add(update.id);
+				}
+			}
+			return ids;
+		} catch {
+			return null;
+		}
+	}
+
 	/** 渲染检测结果：有更新 → 按页逐行（名称/作者/版本 + 更新按钮）；
 	 * 无更新 → 「目前没有需要更新的插件。」；单项失败 → 失败统计行。
 	 * 标题在壳外（renderEmptyState 创建，不在卡内）。
@@ -1515,14 +1570,24 @@ export class OpenplugPickerView extends ItemView {
 		failedCount: number,
 		preservePage = false,
 	): void {
-		// 自身（OpenPlug）有新版本时置顶，其余保持检测顺序：比较只看是否
-		// 自身，sort 稳定，分页、逐条更新与重绘都沿用这一顺序。
+		// 自身（OpenPlug）有新版本时置顶；其余已启用在前、未启用在后，
+		// 组内保持检测顺序（sort 稳定，同名次返回 0）。名单读不到时退回
+		// 原检测顺序；分页、逐条更新与重绘都沿用这一顺序（2026-12-23 定）。
+		const enabledIds = this._enabledPluginIds(updates);
 		this._updatesData = updates
 			.slice()
-			.sort(
-				(a, b) =>
-					Number(a.id !== SELF_PLUGIN_ID) - Number(b.id !== SELF_PLUGIN_ID),
-			);
+			.sort((a, b) => {
+				if (a.id === SELF_PLUGIN_ID || b.id === SELF_PLUGIN_ID) {
+					return (
+						Number(b.id === SELF_PLUGIN_ID)
+						- Number(a.id === SELF_PLUGIN_ID)
+					);
+				}
+				if (!enabledIds) {
+					return 0;
+				}
+				return Number(enabledIds.has(b.id)) - Number(enabledIds.has(a.id));
+			});
 		this._updatesFailed = failedCount;
 		if (preservePage && this._updatesShell?.section === section) {
 			this._renderUpdatesPage();
@@ -1765,7 +1830,7 @@ export class OpenplugPickerView extends ItemView {
 				if (!this._listCache) {
 					throw new Error("官方插件清单加载失败");
 				}
-				const { info } = await fetchPluginInfo(this._listCache, id);
+				const info = await fetchPluginInfo(this._listCache, id);
 				result = this._queuePluginInstall(
 					task,
 					info,
