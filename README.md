@@ -63,7 +63,7 @@ OpenPlug 接管官网“Add to Obsidian”跳转，基于官方清单完成搜�
 
 - 官方清单：`community-plugins.json` 与 `community-css-themes.json`（用于搜索与跳转解析）。
 - 官方插件市场接口（`community.obsidian.md`）：获取插件分类标签、下载量与上次更新时间；发送分类 / 排序 / 分页参数；搜索结果与详情页会按查询词 / 插件名向该接口回填官方下载量与更新时间（搜索匹配仍在本地清单完成，但回填请求会携带查询词）。
-- 国内 GitHub 加速镜像（内置并经过实测验证）：`gh-proxy.com`、`ghfast.top`、`gh.monlor.com`、`wget.la` —— 用于下载清单、manifest、版本兼容表（`versions.json`）与插件文件。
+- 国内 GitHub 加速镜像（内置并经过实测验证）：`gh-proxy.com`、`github.cnxiaobai.com`、`gh-proxy.org`、`gh.monlor.com`、`ghproxy.imciel.com` —— 用于下载清单、manifest、版本兼容表（`versions.json`）与插件文件。
 - jsDelivr 数据接口（`data.jsdelivr.com`）：获取插件版本列表（历史版本下拉与更新检测）；更新检测不可达时，经上述镜像读取 manifest 版本（降级模式，可能漏报仅更新 tag 未更新 manifest 的插件）。
 - GitHub tags API（`api.github.com`）：仅在 jsDelivr 版本列表不可达时，为详情历史版本下拉做单次兜底；同一插件缓存 10 分钟。
 - 预置简翻数据（公开插件简介，非用户数据）：`raw.githubusercontent.com`。

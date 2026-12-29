@@ -18,11 +18,14 @@ interface Mirror {
 	prefix: string;
 }
 
+/** 镜像池（顺序即设置页展示顺序；首页清单预拉只取前两个）。
+ * gh-proxy.org 与 gh-proxy.com 同源，仅作备用域名；其余为独立服务。 */
 export const MIRRORS: Mirror[] = [
 	{ id: "gh-proxy", label: "gh-proxy.com", prefix: "https://gh-proxy.com/" },
-	{ id: "ghfast", label: "ghfast.top", prefix: "https://ghfast.top/" },
+	{ id: "cnxiaobai", label: "github.cnxiaobai.com", prefix: "https://github.cnxiaobai.com/" },
+	{ id: "gh-proxy-org", label: "gh-proxy.org", prefix: "https://gh-proxy.org/" },
 	{ id: "gh-monlor", label: "gh.monlor.com", prefix: "https://gh.monlor.com/" },
-	{ id: "wget-la", label: "wget.la", prefix: "https://wget.la/" },
+	{ id: "ghproxy-imciel", label: "ghproxy.imciel.com", prefix: "https://ghproxy.imciel.com/" },
 ];
 
 const LIST_URL =
@@ -199,8 +202,8 @@ async function withRetry<T>(fn: () => Promise<T>, times = 2): Promise<T> {
 	throw last instanceof Error ? last : new Error(String(last));
 }
 
-/** 官方清单 3.2MB：4 镜像同时抓会在启动时占满 ~12.8MB 下行，故首页
- * 预拉只竞速前两个（gh-proxy / ghfast），失败再退回全池重试。 */
+/** 官方清单约 3.9MB：全体镜像同时抓会在启动时占满下行，故首页
+ * 预拉只竞速前两个（gh-proxy / cnxiaobai），失败再退回全池重试。 */
 const LIST_MIRROR_SAMPLE = 2;
 
 export async function fetchPluginList(): Promise<PluginListItem[]> {

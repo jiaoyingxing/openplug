@@ -63,7 +63,7 @@ At runtime the plugin only makes the following HTTPS requests (all for **public*
 
 - Official lists: `community-plugins.json` and `community-css-themes.json` (search and redirect resolution).
 - Official plugin marketplace API (`community.obsidian.md`): category tags, download counts, and last-update dates. Category / sort / page parameters are sent; search results and detail pages also send the query term / plugin name to backfill official download counts and update dates (search matching stays local, but backfill requests carry the query term).
-- Domestic GitHub acceleration mirrors (built-in and latency-verified): `gh-proxy.com`, `ghfast.top`, `gh.monlor.com`, `wget.la` — used to download lists, manifests, version compatibility maps (`versions.json`), and plugin files.
+- Domestic GitHub acceleration mirrors (built-in and latency-verified): `gh-proxy.com`, `github.cnxiaobai.com`, `gh-proxy.org`, `gh.monlor.com`, `ghproxy.imciel.com` — used to download lists, manifests, version compatibility maps (`versions.json`), and plugin files.
 - jsDelivr data API (`data.jsdelivr.com`): plugin version lists (version picker and update checks). When the API is unreachable, update checks read the manifest version through the mirrors above (degraded mode; a release that bumps only its tag but not its manifest may be missed).
 - GitHub tags API (`api.github.com`): one-shot fallback for the detail-page version picker only when the jsDelivr version list is unreachable; cached per plugin for 10 minutes.
 - Preset translation data (public plugin descriptions, no user data): `raw.githubusercontent.com`.

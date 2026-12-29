@@ -175,7 +175,7 @@ export default class OpenplugPlugin extends Plugin {
 
 	/**
 	 * 预置简翻刷新挪出启动窗口：缓存命中时 `loadPresetTranslations` 只读一次
-	 * localStorage 就返回；缓存过期时会同时向 raw + 4 镜像发请求，放在
+	 * localStorage 就返回；缓存过期时会同时向 raw + 全部镜像发请求，放在
 	 * onload 里会和宿主自身启动、清单加载抢带宽。等布局就绪后再起跑，
 	 * 用户此时已经能看见界面，译文行仍在本轮内补齐。
 	 */
