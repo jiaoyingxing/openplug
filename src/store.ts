@@ -12,6 +12,14 @@ export const STORE_PAGE_SIZE = 12;
 /** 紧急总开关：关闭后商店只显示不可用提示，搜索 / 安装 / 更新不受影响。 */
 export const STORE_ONLINE_ENABLED = true;
 
+/** 分类筛选顶部的「主题」合成条目：走官方主题索引，不与插件 tags 混选。 */
+export const THEME_CATEGORY_SLUG = "__themes__";
+const THEME_CATEGORY_META = { label: "主题", icon: "palette" } as const;
+
+export function buildThemeCategoryOption(): CategoryOption {
+	return { slug: THEME_CATEGORY_SLUG, ...THEME_CATEGORY_META, count: null };
+}
+
 const FACETS_TTL_MS = 24 * 60 * 60 * 1000;
 
 /** 官方首页的 8 个分类标签；facet 取不到时仍可用的最小集合。 */
@@ -98,7 +106,7 @@ tables 表格 table
 tags 标签 tag
 tasks 任务 square-check
 templating 模板 files
-theming 主题 paintbrush
+theming 主题样式 paintbrush
 thinking 思维工具 brain
 ttrpg 跑团 dices
 utilities 实用工具 wrench
@@ -181,6 +189,9 @@ const metaCache = new Map<
 >();
 
 function getCategoryMeta(slug: string): { label: string; icon: string } {
+	if (slug === THEME_CATEGORY_SLUG) {
+		return THEME_CATEGORY_META;
+	}
 	return CATEGORY_META[slug] ?? { label: slug, icon: "tag" };
 }
 
@@ -287,6 +298,22 @@ export async function fetchStorePage(
 		q: "*",
 		query_by: "name",
 		filter_by: buildFilter(tags),
+		sort_by: SORT_BY[sort],
+		per_page: String(STORE_PAGE_SIZE),
+		page: String(page),
+	});
+	return { found: data.found ?? 0, hits: data.hits ?? [] };
+}
+
+/** 主题分类分页：官方搜索索引里主题不带 tags，按 type:=theme 单独拉取。 */
+export async function fetchThemePage(
+	sort: StoreSort,
+	page: number,
+): Promise<StorePage> {
+	const data = await requestStore({
+		q: "*",
+		query_by: "name",
+		filter_by: "type:=theme",
 		sort_by: SORT_BY[sort],
 		per_page: String(STORE_PAGE_SIZE),
 		page: String(page),

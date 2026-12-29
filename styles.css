@@ -134,7 +134,8 @@
 .op-result-tag {
 	flex: 0 0 auto;
 	font-size: var(--font-ui-smaller);
-	color: var(--text-faint);
+	/* 比正文略浅一档，灰底上够清晰又不抢名称（2026-12-30 用户定） */
+	color: var(--text-muted);
 	background: var(--background-modifier-hover);
 	border-radius: var(--radius-s);
 	padding: 0 var(--size-4-1);
@@ -275,6 +276,11 @@
 	flex: 0 0 auto;
 	align-items: center;
 	color: var(--text-muted);
+}
+
+/* 「主题」合成分类用主题强调色，和插件分类的灰图标区分。 */
+.op-store-suggest-icon.op-store-suggest-theme {
+	color: var(--interactive-accent);
 }
 
 .op-store-suggest-icon svg {
@@ -545,6 +551,19 @@ body.is-phone .op-pager-btn {
 	white-space: nowrap;
 }
 
+/* 「作者精选」行首：名称 + 插件/主题 chip 同一行；chip 紧跟名称并留 8px，
+   名称超长只截断名称，chip 不收缩（chip 复用搜索结果 `.op-result-tag`）。 */
+.op-pick-head {
+	display: flex;
+	align-items: center;
+	gap: var(--size-4-2);
+	min-width: 0;
+}
+
+.op-pick-head .op-update-name {
+	min-width: 0;
+}
+
 /* 行内 meta（作者/版本）降级为官方社区列表 author 级别 */
 .op-update-row .op-metaline,
 .op-update-row .op-metaline-value {
@@ -700,6 +719,37 @@ body.op-ios:not(.theme-dark) .op-setting-items {
 .op-close:hover {
 	background: var(--background-modifier-hover);
 	color: var(--text-normal);
+}
+
+/* 平板宿主全局 `button:not(.clickable-icon)` 会给所有普通按钮派 4px 20px
+   内边距（特异性 0,2,1），盖过下边这些自绘紧凑按钮的 padding：28px 方形
+   关闭按钮的内容宽被挤成 0、SVG 收缩消失（安卓平板详情卡 X，2026-12-29
+   用户实测），其余按钮被撑宽。用更高特异性按各自桌面值恢复，手机与桌面
+   路径不变。 */
+body.is-tablet button.op-close,
+body.is-tablet button.op-forum-auth-entry.is-account {
+	padding: 0;
+}
+
+body.is-tablet button.op-forum-auth-entry {
+	padding: 0 6px;
+}
+
+body.is-tablet button.op-forum-chip {
+	padding: 0 8px;
+}
+
+body.is-tablet button.op-forum-action {
+	padding: 0 7px;
+}
+
+body.is-tablet button.op-pager-btn {
+	padding: 4px 8px;
+}
+
+body.is-tablet button.op-forum-pager-btn,
+body.is-tablet button.op-forum-retry {
+	padding: 4px 10px;
 }
 
 .op-group:not(:first-child) {

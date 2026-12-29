@@ -10,9 +10,11 @@ import { createPager, PagerHandle } from "./pager";
 import { getPresetTranslation } from "./preset-translations";
 import {
 	buildDefaultCategoryOptions,
+	buildThemeCategoryOption,
 	CategoryOption,
 	fetchStoreFacets,
 	fetchStorePage,
+	fetchThemePage,
 	formatDownloads,
 	formatUpdated,
 	getCategoryMeta,
@@ -22,6 +24,7 @@ import {
 	StoreHitDocument,
 	StorePage,
 	StoreSort,
+	THEME_CATEGORY_SLUG,
 } from "./store";
 import {
 	uiAddClass,
@@ -42,11 +45,13 @@ const STORE_UNAVAILABLE_MESSAGE = "插件市场数据暂时不可用，请稍后
 
 /**
  * 分类筛选：添加按钮常驻顶部搜索行右侧；chips + 排序在下一行；
- * 结果卡只在已选分类且未搜索时出现在正文。
+ * 结果卡只在已选分类且未搜索时出现在正文。顶部「主题」合成分类走
+ * 官方主题索引，与插件分类互斥（主题没有 tags，两者不混选）。
  */
 export class StoreSection {
 	private readonly _app: App;
 	private readonly _openPlugin: (id: string, meta: StoreDetailMeta) => void;
+	private readonly _openTheme: (name: string, meta: StoreDetailMeta) => void;
 
 	private readonly _selectedTags = new Set<string>();
 	private _sort: StoreSort = "downloads";
@@ -74,9 +79,11 @@ export class StoreSection {
 	constructor(
 		app: App,
 		openPlugin: (id: string, meta: StoreDetailMeta) => void,
+		openTheme: (name: string, meta: StoreDetailMeta) => void,
 	) {
 		this._app = app;
 		this._openPlugin = openPlugin;
+		this._openTheme = openTheme;
 	}
 
 	mountAddButton(host: HTMLElement): void {
@@ -116,7 +123,7 @@ export class StoreSection {
 		}
 		const key = this._currentKey();
 		if (this._lastResult && this._lastResultKey === key) {
-			this._renderResults(this._lastResult);
+			this._renderResults(this._lastResult, this._isThemeMode());
 		} else if (!this._loading) {
 			void this._refreshResults();
 		}
@@ -147,7 +154,7 @@ export class StoreSection {
 	}
 
 	getCategoryOptions(): CategoryOption[] {
-		return this._categoryOptions;
+		return [buildThemeCategoryOption(), ...this._categoryOptions];
 	}
 
 	onModalClosed(modal: CategoryModal): void {
@@ -173,6 +180,12 @@ export class StoreSection {
 		if (this._selectedTags.has(slug)) {
 			this._selectedTags.delete(slug);
 		} else {
+			// 主题与插件分类互斥：互不相同的结果集与筛选条件不混在一张卡里。
+			if (slug === THEME_CATEGORY_SLUG) {
+				this._selectedTags.clear();
+			} else {
+				this._selectedTags.delete(THEME_CATEGORY_SLUG);
+			}
 			this._selectedTags.add(slug);
 		}
 		const active = this._selectedTags.size > 0;
@@ -182,6 +195,10 @@ export class StoreSection {
 		if (active) {
 			void this._refreshResults();
 		}
+	}
+
+	private _isThemeMode(): boolean {
+		return this._selectedTags.has(THEME_CATEGORY_SLUG);
 	}
 
 	private _buildAddButton(host: HTMLElement): void {
@@ -292,25 +309,28 @@ export class StoreSection {
 			return;
 		}
 		const seq = ++this._requestSeq;
+		const themeMode = this._isThemeMode();
 		this._loading = true;
-		this._setStatus("正在加载插件…");
+		this._setStatus(themeMode ? "正在加载主题…" : "正在加载插件…");
 		this._listEl?.empty();
 		uiAddClass(this._listEl, "is-hidden");
 		this._pager?.hide();
 		const key = this._currentKey();
 		try {
-			const result = await fetchStorePage(
-				Array.from(this._selectedTags),
-				this._sort,
-				this._page,
-			);
+			const result = themeMode
+				? await fetchThemePage(this._sort, this._page)
+				: await fetchStorePage(
+						Array.from(this._selectedTags),
+						this._sort,
+						this._page,
+					);
 			if (this._disposed || seq !== this._requestSeq) {
 				return;
 			}
 			this._lastResult = result;
 			this._lastResultKey = key;
 			this._loading = false;
-			this._renderResults(result);
+			this._renderResults(result, themeMode);
 		} catch {
 			if (this._disposed || seq !== this._requestSeq) {
 				return;
@@ -352,7 +372,7 @@ export class StoreSection {
 		}
 	}
 
-	private _renderResults(result: StorePage): void {
+	private _renderResults(result: StorePage, themeMode: boolean): void {
 		uiAddClass(this._statusEl, "is-hidden");
 		this._statusEl?.empty();
 		const list = this._listEl;
@@ -369,20 +389,28 @@ export class StoreSection {
 		}
 		this._pages = pages;
 		if (result.hits.length === 0) {
-			uiDivText(list, "op-store-empty", "这个分类下暂时没有插件。");
+			uiDivText(
+				list,
+				"op-store-empty",
+				themeMode ? "这个分类下暂时没有主题。" : "这个分类下暂时没有插件。",
+			);
 			this._pager?.hide();
 			return;
 		}
 		for (const hit of result.hits) {
 			const doc = hit.document;
 			if (doc?.slug) {
-				this._renderRow(list, doc);
+				this._renderRow(list, doc, themeMode);
 			}
 		}
 		this._pager?.setPage(this._page, pages);
 	}
 
-	private _renderRow(list: HTMLElement, doc: StoreHitDocument): void {
+	private _renderRow(
+		list: HTMLElement,
+		doc: StoreHitDocument,
+		themeMode: boolean,
+	): void {
 		const slug = doc.slug;
 		if (!slug) {
 			return;
@@ -410,20 +438,26 @@ export class StoreSection {
 		}
 		if (doc.short_desc) {
 			uiDivText(row, "op-result-desc op-store-desc", doc.short_desc);
-			const preset = getPresetTranslation(slug);
+			// 预置简翻以插件 id 为键；主题不复用，避免同名 slug 串译。
+			const preset = themeMode ? undefined : getPresetTranslation(slug);
 			if (preset) {
 				uiDivText(row, "op-result-trans op-desc-trans", preset);
 			}
 		}
 
+		const meta: StoreDetailMeta = {
+			downloads:
+				typeof doc.downloads === "number"
+					? formatDownloads(doc.downloads)
+					: "",
+			updated,
+		};
 		const open = (): void => {
-			this._openPlugin(slug, {
-				downloads:
-					typeof doc.downloads === "number"
-						? formatDownloads(doc.downloads)
-						: "",
-				updated,
-			});
+			if (themeMode) {
+				this._openTheme(doc.name ?? slug, meta);
+			} else {
+				this._openPlugin(slug, meta);
+			}
 		};
 		uiOnClick(row, open);
 		row.addEventListener("keydown", (event) => {
@@ -510,6 +544,9 @@ class CategoryModal extends FuzzySuggestModal<CategoryOption> {
 		uiAddClass(el, "op-store-suggest-item");
 		el.empty();
 		const icon = uiSpan(el, "op-store-suggest-icon");
+		if (option.slug === THEME_CATEGORY_SLUG) {
+			uiAddClass(icon, "op-store-suggest-theme");
+		}
 		setIcon(icon, option.icon);
 		if (!icon.querySelector("svg")) {
 			icon.empty();

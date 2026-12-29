@@ -1,4 +1,4 @@
-import { ItemView, Notice, SearchComponent, setIcon } from "obsidian";
+import { apiVersion, ItemView, Notice, SearchComponent, setIcon } from "obsidian";
 
 import { VIEW_TYPE_PICKER } from "./consts";
 import { openForumView } from "./forum-view";
@@ -151,38 +151,85 @@ function isThemeListItem(item: unknown): boolean {
 
 type BannerState = "is-loading" | "is-success" | "is-error";
 
-/** 主页「作者精选」条目：只给官方清单 id 与用户给定的名称/介绍，版本、
- * 作者等元数据不展示；安装走官方清单 + 现役安装主链。 */
+type AuthorPickKind = "plugin" | "theme";
+
+/** 主页「作者精选」条目：只给名称与用户给定的介绍，版本 / 作者等元数据
+ * 不展示。插件走官方清单 id + 现役安装主链；主题默认按官方主题名查清单，
+ * 已下架但仓库仍可用的主题可在条目上固定 repo（Primary）。minAppVersion
+ * 只用于低版本宿主直接隐藏该行（静态记录，首页不发请求）。 */
 interface AuthorPick {
+	kind: AuthorPickKind;
+	/** 插件 id 或官方主题名（= 主题目录名） */
 	id: string;
 	name: string;
 	desc: string;
+	/** 主题：官方主题清单查不到时的固定仓库（目前仅 Primary） */
+	repo?: string;
+	/** 主题：宿主低于该版本时不显示（静态记录，避免首页联网） */
+	minAppVersion?: string;
+}
+
+function pickAllowedOnHost(pick: AuthorPick): boolean {
+	if (!pick.minAppVersion || !apiVersion) {
+		return true;
+	}
+	const diff = compareNumericVersions(apiVersion, pick.minAppVersion);
+	// 版本号解析不出时宁显示，不因格式差异误隐藏
+	return diff === null || diff >= 0;
 }
 
 /** 主页「作者精选」常驻推荐（2026-10-25 用户给定文稿，文案不改写；
  * 2026-11-20 追加 Storage Cleanup，介绍取自其 README 首段；
- * 2026-12-03 移除 YOLO，其已从官方清单下架）。
+ * 2026-12-03 移除 YOLO，其已从官方清单下架；
+ * 2026-12-30 追加三个主题 Baseline / Primary / Things 3，文案由用户定稿；
+ * Primary 已从官方目录下架，固定仓库直连安装，低版本宿主隐藏 Baseline）。
  * 已安装的条目由 renderAuthorPicks 过滤，不在版面出现。 */
 const AUTHOR_PICKS: ReadonlyArray<AuthorPick> = [
 	{
+		kind: "plugin",
 		id: "obsidian-importer",
 		name: "Importer",
 		desc: "Obsidian 官方推出的笔记迁移工具，轻松将 Notion、OneNote、Bear（熊掌记）、Evernote（印象笔记）、Apple Notes（iOS 备忘录）等主流笔记平台的数据完整迁移到 Obsidian 知识库。",
 	},
 	{
+		kind: "plugin",
 		id: "easy-sync",
 		name: "EasySync",
 		desc: "在电脑、手机和平板之间轻松同步 Obsidian 仓库。具备冲突识别、进度可视化、云端回收站、历史版本、自动同步等功能，支持同步插件。不设服务器，无需复杂配置，登录 OneDrive 直接同步。",
 	},
 	{
+		kind: "plugin",
 		id: "resojot",
 		name: "Resojot",
 		desc: "在 Obsidian 里轻松完成录音、转写和整理，让语音内容更快变成可查、可用的笔记。会议、课堂、奇思妙想，一键录好，随时翻找。",
 	},
 	{
+		kind: "plugin",
 		id: "storage-cleanup",
 		name: "Storage Cleanup",
 		desc: "像查看手机、电脑的「存储空间」一样，一眼看清仓库里每个文件占了多少空间。按类目查看内容、.trash 和插件数据的占用，安全清理大文件、空文件，并清空 .trash 回收站。",
+	},
+	{
+		kind: "theme",
+		id: "Baseline",
+		name: "Baseline",
+		desc: "干净整洁的界面、克制的配色与细腻动效，支持通过 Style Settings 深度自定义。",
+		minAppVersion: "1.14.0",
+	},
+	{
+		kind: "theme",
+		id: "Primary",
+		name: "Primary",
+		desc: "2021 年 Obsidian 十月最佳主题；柔和圆角、暖色配色与活泼的小细节，让记录和阅读更轻松。",
+		repo: "primary-theme/obsidian",
+		minAppVersion: "1.4.0",
+	},
+	{
+		kind: "theme",
+		id: "Things 3",
+		name: "Things 3",
+		desc: "还原 Things 3 的配色与交互细节，浅色清爽、深色沉稳，整体干净利落。",
+		minAppVersion: "1.11.0",
 	},
 ];
 
@@ -807,6 +854,9 @@ export class OpenplugPickerView extends ItemView {
 				(id, meta) => {
 					void this._openPluginFromStore(id, meta);
 				},
+				(name, meta) => {
+					void this.loadTheme(name, meta);
+				},
 			);
 		}
 		return this._storeSection;
@@ -1059,7 +1109,7 @@ export class OpenplugPickerView extends ItemView {
 		}
 	}
 
-	async loadTheme(themeName: string): Promise<void> {
+	async loadTheme(themeName: string, meta?: StoreDetailMeta): Promise<void> {
 		this._ensureLayout();
 		const root = this._bodyEl;
 		if (!root) {
@@ -1079,7 +1129,7 @@ export class OpenplugPickerView extends ItemView {
 			if (!entry) {
 				throw new Error("官方主题清单中无此主题");
 			}
-			this._renderThemeInfoCard(root, entry);
+			this._renderThemeInfoCard(root, entry, meta);
 			line.close();
 			const actions = uiDiv(root, "op-actions");
 			this._renderThemeActions(actions, entry);
@@ -1181,7 +1231,11 @@ export class OpenplugPickerView extends ItemView {
 		}
 	}
 
-	private _renderThemeInfoCard(container: HTMLElement, theme: ThemeListItem): void {
+	private _renderThemeInfoCard(
+		container: HTMLElement,
+		theme: ThemeListItem,
+		meta?: StoreDetailMeta,
+	): void {
 		const card = uiDiv(container, "op-infocard");
 		this._addCloseButton(card);
 		const titleGroup = uiDiv(card, "op-group");
@@ -1189,6 +1243,12 @@ export class OpenplugPickerView extends ItemView {
 		const metaGroup = uiDiv(card, "op-group");
 		this._addMetaLine(metaGroup, "作者", theme.author);
 		this._addMetaLine(metaGroup, "类型", "主题");
+		if (meta?.downloads) {
+			this._addMetaLine(metaGroup, "下载量", meta.downloads);
+		}
+		if (meta?.updated) {
+			this._addMetaLine(metaGroup, "上次更新", meta.updated);
+		}
 		const linksGroup = uiDiv(card, "op-group");
 		const links = uiDiv(linksGroup, "op-links");
 		this._addCommunityLink(links, `themes/${themeCommunitySlug(theme.name)}`);
@@ -1727,18 +1787,33 @@ export class OpenplugPickerView extends ItemView {
 	/**
 	 * 主页「作者精选」：常驻推荐位，只列尚未安装的条目（用户要求：已安装
 	 * 再推荐即噪音）；全部已安装时标题与卡一起不出现，不留空壳。行结构 =
-	 * 名称 + 一句介绍 + 安装按钮，样式复用「插件更新」（同一板块卡、行
-	 * 节奏与右侧动作位）。已安装判定为本地读，完成后才落笔标题与卡。
+	 * 名称 + 插件/主题 chip + 一句介绍 + 安装按钮，样式复用「插件更新」
+	 * （同一板块卡、行节奏与右侧动作位）与搜索结果的类型 chip。已安装
+	 * 判定为本地读（插件看 manifest，主题看 theme.css），完成后才落笔标题与卡。
 	 */
 	private async _renderAuthorPicks(host: HTMLElement): Promise<void> {
 		const seq = ++this._picksSeq;
-		const installed = new Set(
-			(await this._enumerateInstalledPlugins()).map((i) => i.id),
+		const themePicks = AUTHOR_PICKS.filter(
+			(p) => p.kind === "theme" && pickAllowedOnHost(p),
 		);
+		const [installedPlugins, installedThemeFlags] = await Promise.all([
+			this._enumerateInstalledPlugins(),
+			Promise.all(themePicks.map((p) => this._isThemeInstalled(p.id))),
+		]);
 		if (seq !== this._picksSeq) {
 			return;
 		}
-		const picks = AUTHOR_PICKS.filter((p) => !installed.has(p.id));
+		const installed = new Set(installedPlugins.map((i) => i.id));
+		const installedThemes = new Set(
+			themePicks
+				.filter((_, index) => installedThemeFlags[index])
+				.map((p) => p.id),
+		);
+		const picks = AUTHOR_PICKS.filter((p) =>
+			p.kind === "plugin"
+				? !installed.has(p.id)
+				: pickAllowedOnHost(p) && !installedThemes.has(p.id),
+		);
 		if (picks.length === 0) {
 			return;
 		}
@@ -1747,21 +1822,41 @@ export class OpenplugPickerView extends ItemView {
 		for (const pick of picks) {
 			const row = uiDiv(section, "op-update-row");
 			const info = uiDiv(row, "op-update-info");
-			uiDivText(info, "op-update-name", pick.name);
+			const head = uiDiv(info, "op-pick-head");
+			uiDivText(head, "op-update-name", pick.name);
+			uiDivText(head, "op-result-tag", pick.kind === "theme" ? "主题" : "插件");
 			uiDivText(info, "op-result-desc", pick.desc);
 			const btn = uiButton(row, "op-pick-btn", "安装");
-			btn.dataset.opPluginId = pick.id;
 			btn.setAttribute("aria-label", `安装 ${pick.name}`);
 			uiOnClick(btn, () => {
-				void this._installPick(btn, pick, heading, section);
+				if (pick.kind === "theme") {
+					void this._installThemePick(btn, pick, heading, section);
+				} else {
+					void this._installPick(btn, pick, heading, section);
+				}
 			});
-			// 主页重建会新建按钮：同插件在途安装时恢复加载态
-			this._syncInstallButtons(pick.id);
+			if (pick.kind === "plugin") {
+				btn.dataset.opPluginId = pick.id;
+				// 主页重建会新建按钮：同插件在途安装时恢复加载态
+				this._syncInstallButtons(pick.id);
+			}
+		}
+	}
+
+	/** 主题是否已装：主题目录内存在 theme.css 即已装（与 installTheme 落盘
+	 * 文件一致；禁用中的主题同样隐藏，仅残留空目录不算）。 */
+	private async _isThemeInstalled(name: string): Promise<boolean> {
+		try {
+			return await this.app.vault.adapter.exists(
+				`${this.app.vault.configDir}/themes/${name}/theme.css`,
+			);
+		} catch {
+			return false;
 		}
 	}
 
 	/**
-	 * 精选行内安装：复用现役安装主链（官方清单 → 镜像并发抓取 + SHA256
+	 * 精选行内插件安装：复用现役安装主链（官方清单 → 镜像并发抓取 + SHA256
 	 * 校验 → 写入并启用）。精选只列未安装条目，故主链按全新安装自动启用；
 	 * 成功后该行即时移除（已是「已安装」，不再属于推荐），最后一个也算完
 	 * 时标题与卡一起收掉。
@@ -1786,6 +1881,64 @@ export class OpenplugPickerView extends ItemView {
 				}
 			},
 		);
+	}
+
+	/**
+	 * 精选行内主题安装：官方清单主题按主题名查表，下架主题用条目固定
+	 * repo（Primary）直接走镜像下载。主题不进入插件安装任务表（沿用现役
+	 * 主题安装边界）；成功后该行移除，最后一条移除时标题与卡一起收掉。
+	 */
+	private async _installThemePick(
+		btn: HTMLButtonElement,
+		pick: AuthorPick,
+		heading: HTMLElement,
+		section: HTMLElement,
+	): Promise<void> {
+		btn.disabled = true;
+		uiAddClass(btn, "mod-loading");
+		const line = this._bannerLine();
+		let done = 0;
+		const progress = (): void => {
+			done += 1;
+			line.update(
+				`正在下载 ${pick.name} 主题（${done}/${INSTALL_THEME_BEATS}）…`,
+				"is-loading",
+			);
+		};
+		line.update(
+			`正在下载 ${pick.name} 主题（0/${INSTALL_THEME_BEATS}）…`,
+			"is-loading",
+		);
+		try {
+			const theme = await this._resolvePickTheme(pick);
+			await installTheme(this.app, theme, progress);
+			line.update(`完成：${pick.name} 已安装并启用。`, "is-success");
+			btn.parentElement?.remove();
+			if (!section.querySelector(".op-update-row")) {
+				heading.remove();
+				section.remove();
+			}
+		} catch (e) {
+			line.update(`安装失败：${String(e)}`, "is-error");
+			btn.disabled = false;
+		} finally {
+			uiRemoveClass(btn, "mod-loading");
+		}
+	}
+
+	private async _resolvePickTheme(pick: AuthorPick): Promise<ThemeListItem> {
+		if (pick.repo) {
+			return { name: pick.id, author: "", repo: pick.repo };
+		}
+		await this._ensureThemeList();
+		if (!this._themeListCache) {
+			throw new Error("官方主题清单加载失败");
+		}
+		const entry = this._themeListCache.find((e) => e.name === pick.id);
+		if (!entry) {
+			throw new Error("官方主题清单中无此主题");
+		}
+		return entry;
 	}
 
 	/**

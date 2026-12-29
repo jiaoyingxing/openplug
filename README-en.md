@@ -47,7 +47,7 @@ Click **View** on the home page's “Chinese forum” card to open the built-in 
 | --- | --- |
 | Protocol interception | Captures the official `Add to Obsidian` redirect (plugins and themes) and completes the install chain under restricted networks |
 | Official directory search | Searches the official plugin / theme list by name, author, or ID, with a Chinese UI |
-| Category filter | Browses official plugin marketplace categories with multi-select filters; shows download counts and last-update dates |
+| Category filter | Browses official plugin marketplace categories with multi-select filters; a Theme entry at the top lists official themes by most downloaded / recently updated / name; shows download counts and last-update dates |
 | Info card & translation | Shows version, author, ID, and compatibility; Top 500 plugins use external preset Chinese descriptions, with machine translation as a detail-page fallback for new plugins (falls back to the original text without blocking) |
 | Version selection | Lists published versions and installs the newest version compatible with your Obsidian by default; older versions can be picked |
 | Multi-mirror acceleration | Races multiple domestic GitHub mirror nodes with a 30s timeout and SHA-256 cross-verification, auto-switching when a node fails |
@@ -78,7 +78,7 @@ No user data is collected. No telemetry, no ads; the plugin itself needs no acco
 
 - OpenPlug is not an official Obsidian feature — it is a helper for the installation channel only. Plugin / theme content is provided by their respective authors; verify source and permissions yourself.
 - Content on the Chinese forum is posted by its users, who are responsible for their own posts; it is unrelated to the Obsidian team or to this plugin. Verify content and external links yourself when browsing or interacting.
-- Only plugins and themes **already listed in the official plugin marketplace** are supported (plugins not in the official list can be installed via [BRAT](https://github.com/TfTHacker/obsidian42-brat)).
+- By default, only plugins and themes **already listed in the official plugin marketplace** are supported (plugins not in the official list can be installed via [BRAT](https://github.com/TfTHacker/obsidian42-brat)); a few delisted themes in the home page's author picks (such as Primary) are installed directly from the author's public repository.
 - Mirror nodes are free public services; availability and speed fluctuate with network conditions. If all nodes fail, re-run the latency test in settings and retry.
 - Licensing: this plugin is open source under the [MIT License](./LICENSE). Third-party plugins / themes you install follow their own licenses.
 
